@@ -11,7 +11,7 @@ export interface StoredAttachment {
 
 const RESULTS = 'email_ai_results';
 
-/** Reads Satchel's email documents; writes only to its own collection. */
+/** Reads Emailroom's email documents; writes only to its own collection. */
 @Injectable()
 export class ResultsRepository implements OnModuleInit, OnModuleDestroy {
   private client?: MongoClient;

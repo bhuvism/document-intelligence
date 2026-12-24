@@ -20,14 +20,14 @@ const schema = z.object({
   EXTRACT: bool(true),
   PORT: z.coerce.number().int().default(8090),
   QUEUE_ENABLED: bool(false),
-  // Where Satchel's attachments live. It records them as s3_bucket/s3_key even when that is R2.
+  // Where Emailroom's attachments live. It records them as s3_bucket/s3_key even when that is R2.
   ATTACHMENT_STORE: z.enum(['r2', 's3']).default('r2'),
   AWS_REGION: z.string().default('ap-south-1'),
   SQS_QUEUE_URL: z.string().optional(),
   SQS_ENDPOINT: z.string().optional(),
   S3_ENDPOINT: z.string().optional(),
   MONGO_URI: z.string().min(1, 'required'),
-  MONGO_DB_NAME: z.string().default('satchel'),
+  MONGO_DB_NAME: z.string().default('emailroom'),
 });
 
 const checked = schema.superRefine((c, ctx) => {

@@ -1,7 +1,7 @@
 # document-intelligence: setup notes
 
 Says what each document in a file is, and copies out what it says.
-Handles mixed PDF bundles. Runs beside Satchel and never slows its ingestion.
+Handles mixed PDF bundles. Runs beside Emailroom and never slows its ingestion.
 
 - **Classify:** `@cf/cloudflare/clef-2`, one page image per call.
 - **Segment:** consecutive pages of one type become one document.
@@ -50,9 +50,9 @@ Field values are written to result files and MongoDB, never to logs.
 ## Run as a service
 
 `npm run build && npm start` serves `/health`. With `QUEUE_ENABLED=true` it
-consumes Satchel's output queue and writes to the `email_ai_results` collection.
+consumes Emailroom's output queue and writes to the `email_ai_results` collection.
 
-- Satchel must have `push_to_downstream_queue` on.
+- Emailroom must have `push_to_downstream_queue` on.
 - Nothing else may read that queue.
 - Give the queue a redrive policy (DLQ) and 14-day retention.
 - When the daily free quota runs out, polling pauses until 00:00 UTC.
@@ -75,7 +75,7 @@ entrypoint. That also starts the container, returns the result, and stores nothi
 Before the first deploy:
 
 - Workers Paid plan.
-- A MongoDB reachable from the internet, with Satchel writing to the same one.
+- A MongoDB reachable from the internet, with Emailroom writing to the same one.
 - Docker running (wrangler builds the image locally).
 
 Then:

@@ -14,7 +14,7 @@ cp .env.example .env      # fill in CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOK
 # MongoDB, with the sample document types
 docker run -d --name di-mongo -p 27017:27017 mongo:7
 until docker exec di-mongo mongosh --quiet --eval "db.version()" >/dev/null 2>&1; do sleep 1; done
-docker exec -i di-mongo mongoimport --quiet -d satchel -c application_configurations < mongo/document-types.sample.json
+docker exec -i di-mongo mongoimport --quiet -d emailroom -c application_configurations < mongo/document-types.sample.json
 
 # Make a sample PDF and read it
 node scripts/make-sample.mjs

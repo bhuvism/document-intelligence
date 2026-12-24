@@ -14,7 +14,7 @@ export function msUntilNextUtcDay(now: Date): number {
 }
 
 /**
- * Consumes Satchel's output queue ({ mongo_id }). One message at a time: it is
+ * Consumes Emailroom's output queue ({ mongo_id }). One message at a time: it is
  * a separate service, so being slow only grows the queue, never slows ingestion.
  * Failed messages are left to SQS to redeliver; the queue's redrive policy
  * moves repeat failures to the DLQ.
