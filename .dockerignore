@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.env
+.env.*
+.dev.vars*
+.wrangler
+results
+samples
+*.pdf
+bundles.json
+worker

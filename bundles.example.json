@@ -1,0 +1,9 @@
+[
+  {
+    "path": "r2://your-bucket/samples/bundle-1.pdf",
+    "expected": [
+      { "pages": [1, 2], "type": "approval_letter" },
+      { "pages": [3, 7], "type": "discharge_summary" }
+    ]
+  }
+]

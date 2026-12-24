@@ -1,0 +1,53 @@
+import { z } from 'zod';
+
+const bool = (fallback: boolean) =>
+  z.enum(['true', 'false']).default(fallback ? 'true' : 'false').transform((v) => v === 'true');
+
+const schema = z.object({
+  CLOUDFLARE_ACCOUNT_ID: z.string().min(1, 'required'),
+  CLOUDFLARE_API_TOKEN: z.string().min(1, 'required'),
+  R2_ACCOUNT_ID: z.string().optional(),
+  R2_ACCESS_KEY_ID: z.string().optional(),
+  R2_SECRET_ACCESS_KEY: z.string().optional(),
+  R2_BUCKET: z.string().optional(),
+  R2_ENDPOINT: z.string().optional(), // only for tests against another S3-compatible store
+  // Buckets that POST /analyze/object may read, separated by commas. None by default.
+  ANALYZE_BUCKETS: z.string().default('').transform((v) => v.split(',').map((b) => b.trim()).filter(Boolean)),
+  RENDER_SCALE: z.coerce.number().positive().default(1.2),
+  MIN_CONFIDENCE: z.coerce.number().min(0).max(1).default(0.75),
+  NEW_DOCUMENT_THRESHOLD: z.coerce.number().min(0).max(1).default(0.5),
+  MAX_PAGES: z.coerce.number().int().positive().default(60),
+  EXTRACT: bool(true),
+  PORT: z.coerce.number().int().default(8090),
+  QUEUE_ENABLED: bool(false),
+  // Where Satchel's attachments live. It records them as s3_bucket/s3_key even when that is R2.
+  ATTACHMENT_STORE: z.enum(['r2', 's3']).default('r2'),
+  AWS_REGION: z.string().default('ap-south-1'),
+  SQS_QUEUE_URL: z.string().optional(),
+  SQS_ENDPOINT: z.string().optional(),
+  S3_ENDPOINT: z.string().optional(),
+  MONGO_URI: z.string().min(1, 'required'),
+  MONGO_DB_NAME: z.string().default('satchel'),
+});
+
+const checked = schema.superRefine((c, ctx) => {
+  if (!c.QUEUE_ENABLED) return;
+  for (const key of ['SQS_QUEUE_URL'] as const) {
+    if (!c[key]) ctx.addIssue({ code: 'custom', path: [key], message: 'required when QUEUE_ENABLED=true' });
+  }
+});
+
+export type AppConfig = z.infer<typeof schema>;
+
+export const APP_CONFIG = Symbol('APP_CONFIG');
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  // An empty line in .env means "not set", not an empty value.
+  const cleaned = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== ''));
+  const parsed = checked.safeParse(cleaned);
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+    throw new Error(`Invalid configuration (see .env.example):\n  ${problems.join('\n  ')}`);
+  }
+  return parsed.data;
+}

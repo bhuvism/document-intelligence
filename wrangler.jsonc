@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "document-intelligence",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-22",
+  "observability": { "enabled": true },
+  "triggers": { "crons": ["* * * * *"] },
+  "workers_dev": false,
+  "preview_urls": false,
+  "containers": [
+    {
+      "class_name": "ConsumerHost",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./Dockerfile" } }
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "CONSUMER", "class_name": "ConsumerHost" }] },
+  "exports": { "ConsumerHost": { "type": "durable-object", "storage": "sqlite" } },
+  // Non-secret settings. Everything else is a secret (see .env.production.example).
+  "vars": {
+    "AWS_REGION": "ap-south-1",
+    "ATTACHMENT_STORE": "r2",
+    "RENDER_SCALE": "1.2",
+    "MIN_CONFIDENCE": "0.75",
+    "NEW_DOCUMENT_THRESHOLD": "0.5",
+    "MAX_PAGES": "60",
+    "EXTRACT": "true",
+    // Buckets other Workers may name in POST /analyze/object. The R2 key must be able to read them.
+    "ANALYZE_BUCKETS": "folio-uploads"
+  }
+}

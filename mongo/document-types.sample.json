@@ -1,0 +1,77 @@
+{
+  "usage": "document_types",
+  "isactive": true,
+  "configuration": {
+    "types": {
+      "query_letter": {
+        "description": "Insurer or TPA letter asking the hospital for more information or documents about a claim",
+        "fields": {
+          "claim_number": {"type": "text", "instructions": "Claim or pre-authorisation reference number"},
+          "items_requested": {"type": "list", "items": "text", "instructions": "Documents or information asked for"},
+          "reply_by_date": {"type": "date", "instructions": "Deadline to reply"}
+        }
+      },
+      "approval_letter": {
+        "description": "Insurer or TPA letter authorising or sanctioning an amount for treatment",
+        "fields": {
+          "claim_number": {"type": "text", "instructions": "Claim or pre-authorisation reference number"},
+          "approved_amount": {"type": "number", "instructions": "Total approved amount"},
+          "approval_date": {"type": "date", "instructions": "Date of approval"}
+        }
+      },
+      "settlement_letter": {
+        "description": "Letter confirming payment of a claim, with paid amount, deductions or payment reference",
+        "fields": {
+          "claim_number": {"type": "text", "instructions": "Claim reference number"},
+          "paid_amount": {"type": "number", "instructions": "Amount actually paid"},
+          "payment_reference": {"type": "text", "instructions": "UTR, NEFT or payment reference"},
+          "total_deductions": {"type": "number", "instructions": "Total deducted amount"}
+        }
+      },
+      "discharge_summary": {
+        "description": "Hospital discharge summary with diagnosis, course in hospital and advice on discharge",
+        "fields": {
+          "patient_name": {"type": "text", "instructions": "Patient's full name"},
+          "admission_date": {"type": "date", "instructions": "Date of admission"},
+          "discharge_date": {"type": "date", "instructions": "Date of discharge"},
+          "diagnosis": {"type": "text", "instructions": "Primary diagnosis"}
+        }
+      },
+      "doctor_notes": {
+        "description": "Doctor's clinical notes, progress notes or consultation notes, often handwritten",
+        "fields": {
+          "patient_name": {"type": "text", "instructions": "Patient's full name"},
+          "note_date": {"type": "date", "instructions": "Date of the note"},
+          "doctor_name": {"type": "text", "instructions": "Treating doctor"},
+          "diagnosis": {"type": "text", "instructions": "Diagnosis or impression"}
+        }
+      },
+      "lab_report": {
+        "description": "Laboratory or pathology report with test results, units and reference ranges",
+        "fields": {
+          "patient_name": {"type": "text", "instructions": "Patient's full name"},
+          "lab_number": {"type": "text", "instructions": "Laboratory, accession or sample number"},
+          "report_date": {"type": "date", "instructions": "Date the report was issued"}
+        }
+      },
+      "kyc": {
+        "description": "Identity or address proof such as Aadhaar, PAN, passport, voter ID or driving licence",
+        "extract": "fields_only",
+        "fields": {
+          "id_type": {"type": "enum", "enum": ["aadhaar", "pan", "passport", "voter_id", "driving_licence", "other"]},
+          "full_name": {"type": "text", "instructions": "Name on the ID"},
+          "id_number": {"type": "text", "instructions": "Identification number"},
+          "date_of_birth": {"type": "date", "instructions": "Date of birth"}
+        }
+      },
+      "other": {
+        "description": "Any document that matches none of the other types",
+        "fields": {}
+      },
+      "blank_page": {
+        "description": "An empty or almost empty page with no meaningful content",
+        "fields": {}
+      }
+    }
+  }
+}
