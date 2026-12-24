@@ -1,100 +1,64 @@
 # document-intelligence
 
-Says what each document in a file is, and copies out what it says.
-Handles mixed PDF bundles. Runs beside Satchel and never slows its ingestion.
+Finds out what each document in a file is, and copies out what it says.
 
-- **Classify:** `@cf/cloudflare/clef-2`, one page image per call.
-- **Segment:** consecutive pages of one type become one document.
-- **Read everything:** `@cf/mistralai/mistral-small-3.1-24b-instruct`, one call per page: all
-  labels and values, tables and notes, as printed. Needs no configuration, so unknown
-  documents are read too. Set `"extract": "fields_only"` on a type to switch it off.
-- **Named fields:** `@cf/cloudflare/clairic` (preview), one call per document whose type lists
-  `fields`. For values that need a fixed name and a confidence.
-- **Checks:** a high/low mark that disagrees with its printed range, or a result with no unit
-  or range, marks the document for review.
+## 1. Run it locally
 
-Document types and their fields live in MongoDB: the `application_configurations`
-document with `usage: "document_types"` (start from
-`mongo/document-types.sample.json`). It is read once at startup, so restart after
-editing it. A missing, inactive or invalid document stops the service.
+You need Node.js 22 or newer, Docker, and a Cloudflare API token with the **Workers AI**
+permission. Pages are sent to Cloudflare Workers AI, so use made-up or approved documents.
 
-## Test with your own bundles
+```bash
+npm install
+cp .env.example .env      # fill in CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN
 
-    npm install
-    cp .env.example .env      # fill in the CLOUDFLARE_* and R2_* values
-    npm run try -- r2://bucket/path/bundle.pdf
+# MongoDB, with the sample document types
+docker run -d --name di-mongo -p 27017:27017 mongo:7
+until docker exec di-mongo mongosh --quiet --eval "db.version()" >/dev/null 2>&1; do sleep 1; done
+docker exec -i di-mongo mongoimport --quiet -d satchel -c application_configurations < mongo/document-types.sample.json
 
-Paths: `r2://bucket/key`, a bare key (uses `R2_BUCKET`), an R2 S3-API URL,
-`s3://bucket/key`, or `file:/path/to.pdf`.
+# Make a sample PDF and read it
+node scripts/make-sample.mjs
+npm run try -- file:samples/synthetic-bundle.pdf
+```
 
-To get a score, copy `bundles.example.json` to `bundles.json`, mark the page
-ranges by hand, then run `npm run try -- --bundles bundles.json`.
+The full result is written to `results/`.
 
-Set `EXTRACT=false` to test classification alone; it costs far fewer neurons.
+Ask Claude to run it without any hassle.
 
-## Run against the queue
+## 2. How it works, end to end
 
-    ./scripts/run-local.sh
-
-Needs MongoDB running, and these in `.env`: `CLOUDFLARE_ACCOUNT_ID`,
-`CLOUDFLARE_API_TOKEN`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
-`R2_SECRET_ACCESS_KEY`, `QUEUE_ENABLED=true`, `SQS_QUEUE_URL`,
-`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `MONGO_URI`, `MONGO_DB_NAME`.
-
-## Patient data
-
-Pages are sent to Cloudflare Workers AI. Use masked or approved documents.
-`results/`, `samples/`, `*.pdf`, `bundles.json` and `.env` are git-ignored.
-Field values are written to result files and MongoDB, never to logs.
-
-## Run as a service
-
-`npm run build && npm start` serves `/health`. With `QUEUE_ENABLED=true` it
-consumes Satchel's output queue and writes to the `email_ai_results` collection.
-
-- Satchel must have `push_to_downstream_queue` on.
-- Nothing else may read that queue.
-- Give the queue a redrive policy (DLQ) and 14-day retention.
-- When the daily free quota runs out, polling pauses until 00:00 UTC.
-
-## Deploy to Cloudflare
-
-Plain Workers cannot run this (native PDF renderer, continuous queue polling),
-so it runs as a [Cloudflare Container](https://developers.cloudflare.com/containers/):
-`worker/index.ts` checks the queue every minute: it starts one instance when messages
-are waiting and stops it after five quiet minutes, so idle time is not billed.
-
-Other Workers in the account can call it through a service binding to the `Analyzer`
-entrypoint. That also starts the container, returns the result, and stores nothing:
-
-- `POST /analyze` with the file as the raw body: for any caller.
-- `POST /analyze/object` with `{ "bucket", "key" }`: for files already in R2. The
-  bucket must be listed in `ANALYZE_BUCKETS` (`wrangler.jsonc`), and the R2 key must
-  be allowed to read it. folio uses this one.
-
-Before the first deploy:
-
-- Workers Paid plan.
-- A MongoDB reachable from the internet, with Satchel writing to the same one.
-- Docker running (wrangler builds the image locally).
-
-Then:
-
-    npx wrangler login
-    cp .env.production.example .env.production   # fill it in
-    npm run deploy                               # first: creates the Worker
-    npm run secrets                              # then: uploads .env.production
-    npm run logs
-
-Until the secrets exist, each cron run logs which ones are missing.
-`GET /health` shows `stopped`, `starting` or `ok`.
-Stop any local copy first: two consumers share the queue's messages.
-
-The container scheduling policy used here (`durable_object`) is in public beta.
-
-## Not done yet
-
-Metrics.
-The Cloudflare deployment has been checked locally but never deployed.
-
-`npm test` runs without any credentials.
+```text
+WORK ARRIVES, one of two ways
+A. Email attachments                       B. Another Worker, such as Folio
+SQS queue { mongo_id }                     POST /analyze/object { bucket, key }
+  │  1. A timer checks the queue             │  1. Comes over a private service binding
+  │     every minute                         │     (POST /analyze takes the file itself)
+  └────────────────────┬─────────────────────┘
+                       ▼
+Worker (worker/index.ts)
+  │  2. Starts the container if it is stopped, and stops it after 5 quiet minutes
+  ▼
+Container (NestJS)
+  ├──► MongoDB               3. At startup: loads the document types and their fields
+  ├──► R2 or S3              4. Reads the file
+  │  5. Turns every page into an image
+  ▼
+CLASSIFY: clef-2, one call per page
+  │  6. Which type is this page? Does a new document start here?
+  │  7. Neighbouring pages of one document are joined
+  ▼
+READ EVERYTHING: mistral-small-3.1, one call per page
+  │  8. Copies out details, tables and notes as printed. Needs no configuration,
+  │     and is skipped for types set to "fields_only", such as identity papers
+  ▼
+NAMED FIELDS: clairic, one or more calls per document
+  │  9. Only for types that list fields: fixed names, with a confidence
+  ▼
+CHECK
+  │ 10. Marks a document for review: low confidence, a high/low mark that does not
+  │     match its range, a result with no unit or range, or a page that failed
+  ▼
+RESULT
+  ├──► A. MongoDB "email_ai_results"   11. Saved, then the queue message is deleted
+  └──► B. Returned to the caller       11. Nothing is stored
+```
