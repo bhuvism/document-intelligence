@@ -9,7 +9,8 @@
           "claim_number": {"type": "text", "instructions": "Claim or pre-authorisation reference number"},
           "items_requested": {"type": "list", "items": "text", "instructions": "Documents or information asked for"},
           "reply_by_date": {"type": "date", "instructions": "Deadline to reply"}
-        }
+        },
+        "focus": "documents asked for and the date to reply by"
       },
       "approval_letter": {
         "description": "Insurer or TPA letter authorising or sanctioning an amount for treatment",
@@ -17,7 +18,8 @@
           "claim_number": {"type": "text", "instructions": "Claim or pre-authorisation reference number"},
           "approved_amount": {"type": "number", "instructions": "Total approved amount"},
           "approval_date": {"type": "date", "instructions": "Date of approval"}
-        }
+        },
+        "focus": "approved amount, conditions and validity"
       },
       "settlement_letter": {
         "description": "Letter confirming payment of a claim, with paid amount, deductions or payment reference",
@@ -26,7 +28,8 @@
           "paid_amount": {"type": "number", "instructions": "Amount actually paid"},
           "payment_reference": {"type": "text", "instructions": "UTR, NEFT or payment reference"},
           "total_deductions": {"type": "number", "instructions": "Total deducted amount"}
-        }
+        },
+        "focus": "paid amount, deductions and their reasons"
       },
       "discharge_summary": {
         "description": "Hospital discharge summary with diagnosis, course in hospital and advice on discharge",
@@ -35,7 +38,8 @@
           "admission_date": {"type": "date", "instructions": "Date of admission"},
           "discharge_date": {"type": "date", "instructions": "Date of discharge"},
           "diagnosis": {"type": "text", "instructions": "Primary diagnosis"}
-        }
+        },
+        "focus": "follow-up date, medicines and warning signs exactly as written"
       },
       "doctor_notes": {
         "description": "Doctor's clinical notes, progress notes or consultation notes, often handwritten",
@@ -44,7 +48,8 @@
           "note_date": {"type": "date", "instructions": "Date of the note"},
           "doctor_name": {"type": "text", "instructions": "Treating doctor"},
           "diagnosis": {"type": "text", "instructions": "Diagnosis or impression"}
-        }
+        },
+        "focus": "follow-up date and what the doctor asked the patient to do"
       },
       "lab_report": {
         "description": "Laboratory or pathology report with test results, units and reference ranges",
@@ -54,15 +59,211 @@
           "report_date": {"type": "date", "instructions": "Date the report was issued"}
         }
       },
-      "kyc": {
-        "description": "Identity or address proof such as Aadhaar, PAN, passport, voter ID or driving licence",
+      "driving_licence": {
+        "description": "Driving licence or driver's license, with vehicle classes and validity",
         "extract": "fields_only",
+        "insights": "none",
         "fields": {
-          "id_type": {"type": "enum", "enum": ["aadhaar", "pan", "passport", "voter_id", "driving_licence", "other"]},
-          "full_name": {"type": "text", "instructions": "Name on the ID"},
-          "id_number": {"type": "text", "instructions": "Identification number"},
+          "full_name": {"type": "text", "instructions": "Name of the person on the document"},
+          "licence_number": {"type": "text", "instructions": "Licence number"},
+          "date_of_birth": {"type": "date", "instructions": "Date of birth"},
+          "issue_date": {"type": "date", "instructions": "Date of issue"},
+          "expiry_date": {"type": "date", "instructions": "Date until which the licence is valid; for an Indian licence the non-transport (NT) validity"},
+          "vehicle_classes": {"type": "list", "items": "text", "instructions": "Vehicle classes, such as LMV or MCWG"},
+          "issuing_country": {"type": "text", "instructions": "Issuing country"}
+        }
+      },
+      "passport": {
+        "description": "Passport identity page",
+        "extract": "fields_only",
+        "insights": "none",
+        "fields": {
+          "full_name": {"type": "text", "instructions": "Name of the person on the document"},
+          "passport_number": {"type": "text", "instructions": "Passport number"},
+          "date_of_birth": {"type": "date", "instructions": "Date of birth"},
+          "issue_date": {"type": "date", "instructions": "Date of issue"},
+          "expiry_date": {"type": "date", "instructions": "Date until which it is valid"},
+          "issuing_country": {"type": "text", "instructions": "Issuing country"}
+        }
+      },
+      "aadhaar_card": {
+        "description": "Aadhaar card or letter from UIDAI, with a 12-digit number",
+        "extract": "fields_only",
+        "insights": "none",
+        "fields": {
+          "full_name": {"type": "text", "instructions": "Name of the person on the document"},
+          "aadhaar_number": {"type": "text", "instructions": "Aadhaar number"},
           "date_of_birth": {"type": "date", "instructions": "Date of birth"}
         }
+      },
+      "pan_card": {
+        "description": "PAN card from the Indian Income Tax Department",
+        "extract": "fields_only",
+        "insights": "none",
+        "fields": {
+          "full_name": {"type": "text", "instructions": "Name of the person on the document"},
+          "pan_number": {"type": "text", "instructions": "Permanent Account Number"},
+          "date_of_birth": {"type": "date", "instructions": "Date of birth"}
+        }
+      },
+      "voter_id": {
+        "description": "Voter identity card from an election commission",
+        "extract": "fields_only",
+        "insights": "none",
+        "fields": {
+          "full_name": {"type": "text", "instructions": "Name of the person on the document"},
+          "voter_number": {"type": "text", "instructions": "Voter ID (EPIC) number"},
+          "date_of_birth": {"type": "date", "instructions": "Date of birth"}
+        }
+      },
+      "identity_document": {
+        "description": "Any other identity document, such as a visa, residence permit, or employee or student ID card",
+        "extract": "fields_only",
+        "insights": "none",
+        "fields": {
+          "full_name": {"type": "text", "instructions": "Name of the person on the document"},
+          "id_number": {"type": "text", "instructions": "Identification number"},
+          "issue_date": {"type": "date", "instructions": "Date of issue"},
+          "expiry_date": {"type": "date", "instructions": "Date until which it is valid"},
+          "issuing_country": {"type": "text", "instructions": "Issuing country"}
+        }
+      },
+      "resume": {
+        "description": "Resume or CV listing a person's work experience, skills and education",
+        "insights": "resume",
+        "fields": {
+          "full_name": {"type": "text", "instructions": "Name of the person on the document"}
+        }
+      },
+      "cover_letter": {
+        "description": "Cover letter or job application letter",
+        "fields": {}
+      },
+      "offer_letter": {
+        "description": "Job offer, appointment letter or employment contract",
+        "focus": "joining date, date to accept by, salary, probation and notice period",
+        "fields": {
+          "employer_name": {"type": "text", "instructions": "Employer"},
+          "job_title": {"type": "text", "instructions": "Position offered"},
+          "joining_date": {"type": "date", "instructions": "Joining date"}
+        }
+      },
+      "experience_letter": {
+        "description": "Experience, relieving or service certificate from an employer",
+        "focus": "period of employment and position",
+        "fields": {
+          "employer_name": {"type": "text", "instructions": "Employer"}
+        }
+      },
+      "payslip": {
+        "description": "Payslip or salary slip",
+        "focus": "net pay, pay period and largest deductions",
+        "fields": {
+          "employer_name": {"type": "text", "instructions": "Employer"},
+          "pay_period": {"type": "text", "instructions": "Month or period paid for"},
+          "net_pay": {"type": "number", "instructions": "Net pay"}
+        }
+      },
+      "bank_statement": {
+        "description": "Bank or credit card statement listing transactions",
+        "focus": "closing balance, amount due and payment due date",
+        "fields": {
+          "bank_name": {"type": "text", "instructions": "Bank"},
+          "statement_period": {"type": "text", "instructions": "Period covered"},
+          "closing_balance": {"type": "number", "instructions": "Closing balance or total due"}
+        }
+      },
+      "tax_document": {
+        "description": "Tax return, tax certificate such as Form 16, or tax notice",
+        "focus": "tax year, tax due or refund, and any reply date",
+        "fields": {}
+      },
+      "invoice": {
+        "description": "Invoice or bill asking for payment for goods or services, not from a hospital or utility",
+        "focus": "total, due date and how to pay",
+        "fields": {
+          "seller_name": {"type": "text", "instructions": "Seller or issuer"},
+          "invoice_number": {"type": "text", "instructions": "Invoice number"},
+          "invoice_date": {"type": "date", "instructions": "Invoice date"},
+          "due_date": {"type": "date", "instructions": "Payment due date"},
+          "total_amount": {"type": "number", "instructions": "Total payable"}
+        }
+      },
+      "receipt": {
+        "description": "Receipt or proof of a payment already made",
+        "focus": "amount paid, and any return or refund period",
+        "fields": {
+          "seller_name": {"type": "text", "instructions": "Who was paid"},
+          "payment_date": {"type": "date", "instructions": "Date of payment"},
+          "total_amount": {"type": "number", "instructions": "Amount paid"}
+        }
+      },
+      "utility_bill": {
+        "description": "Electricity, water, gas, phone or internet bill",
+        "focus": "amount due, due date and late fee",
+        "fields": {
+          "provider_company": {"type": "text", "instructions": "Provider"},
+          "due_date": {"type": "date", "instructions": "Payment due date"},
+          "amount_due": {"type": "number", "instructions": "Amount due"}
+        }
+      },
+      "hospital_bill": {
+        "description": "Hospital or clinic bill with charges",
+        "focus": "total, amount already paid and balance due",
+        "fields": {
+          "hospital_name": {"type": "text", "instructions": "Hospital"},
+          "bill_date": {"type": "date", "instructions": "Bill date"},
+          "total_amount": {"type": "number", "instructions": "Total bill amount"}
+        }
+      },
+      "prescription": {
+        "description": "Doctor's prescription listing medicines and doses",
+        "focus": "medicines with their doses exactly as written, and the follow-up date",
+        "fields": {
+          "doctor_name": {"type": "text", "instructions": "Doctor"},
+          "prescription_date": {"type": "date", "instructions": "Date"}
+        }
+      },
+      "insurance_policy": {
+        "description": "Insurance policy, schedule or certificate",
+        "focus": "what is covered, sum insured, premium, renewal date and waiting periods",
+        "fields": {
+          "insurer_company": {"type": "text", "instructions": "Insurer"},
+          "policy_number": {"type": "text", "instructions": "Policy number"},
+          "expiry_date": {"type": "date", "instructions": "End of cover"}
+        }
+      },
+      "rental_agreement": {
+        "description": "Rental or lease agreement for a home or office",
+        "focus": "end date, notice period, lock-in, rent, rent increase and deposit",
+        "fields": {
+          "start_date": {"type": "date", "instructions": "Start of the tenancy"},
+          "end_date": {"type": "date", "instructions": "End of the tenancy"},
+          "monthly_rent": {"type": "number", "instructions": "Monthly rent"}
+        }
+      },
+      "contract": {
+        "description": "Any other contract, agreement or terms between parties",
+        "focus": "end date, notice period, payments, penalties and automatic renewal",
+        "fields": {}
+      },
+      "vehicle_registration": {
+        "description": "Vehicle registration certificate (RC)",
+        "focus": "registration validity, fitness and insurance dates",
+        "fields": {
+          "registration_number": {"type": "text", "instructions": "Registration number"},
+          "expiry_date": {"type": "date", "instructions": "Registration valid until"}
+        }
+      },
+      "education_certificate": {
+        "description": "Degree, marksheet, course certificate or transcript",
+        "focus": "what was completed, the result and any date it stops being valid",
+        "fields": {}
+      },
+      "travel_ticket": {
+        "description": "Flight, train, bus or hotel booking",
+        "focus": "departure or check-in date and time, booking reference and baggage or cancellation rules",
+        "fields": {}
       },
       "other": {
         "description": "Any document that matches none of the other types",
@@ -70,7 +271,8 @@
       },
       "blank_page": {
         "description": "An empty or almost empty page with no meaningful content",
-        "fields": {}
+        "fields": {},
+        "insights": "none"
       }
     }
   }

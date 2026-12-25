@@ -18,6 +18,9 @@ const schema = z.object({
   NEW_DOCUMENT_THRESHOLD: z.coerce.number().min(0).max(1).default(0.5),
   MAX_PAGES: z.coerce.number().int().positive().default(60),
   EXTRACT: bool(true),
+  COMPARE: bool(true), // results against their printed ranges
+  INSIGHTS: bool(true), // names "other" documents and explains what each one means
+  MATCH_MODEL: z.string().default('@cf/deepseek-ai/deepseek-v4.1-flash-1214'),
   PORT: z.coerce.number().int().default(8090),
   QUEUE_ENABLED: bool(false),
   // Where Emailroom's attachments live. It records them as s3_bucket/s3_key even when that is R2.

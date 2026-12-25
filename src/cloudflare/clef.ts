@@ -30,7 +30,7 @@ export class ClefClassifier {
   async classifyPage(png: Buffer, mime = 'image/png'): Promise<PageClassification> {
     const result = await this.ai.run<ClefResult>(CLEF_MODEL, {
       model: 'clef-2',
-      state: 'One page from an uploaded file that may hold several documents, such as medical, laboratory, insurance or identity papers.',
+      state: 'One page from an uploaded file that may hold several documents, such as identity, medical, insurance, financial, work or household papers.',
       images: [{ content_type: mime, base64: png.toString('base64') }],
       questions: {
         doc_type: {
@@ -41,7 +41,9 @@ export class ClefClassifier {
         starts_document: {
           type: 'noul',
           instructions:
-            'Is this the first page of a document, for example with a letterhead, title or the opening of a letter?',
+            'Is this the first page of a new document? A first page shows whose document it is or what it is, with a letterhead, a document title, ' +
+            "a person's name and contact details, or the opening of a letter. A page that opens with a section heading such as Skills, Education, " +
+            'Projects or Terms, or in the middle of a list, continues the page before it and is not a first page.',
         },
       },
     });

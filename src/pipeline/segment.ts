@@ -44,9 +44,16 @@ export function segmentPages(
       };
       segments.push(current);
     }
-    if (unsure) flag(current, `page ${page.number}: low confidence (${page.confidence.toFixed(2)} ${page.type})`);
+    if (unsure) flag(current, `page ${page.number}: ${LOW_CONFIDENCE} (${page.confidence.toFixed(2)} ${page.type})`);
   }
   return segments;
+}
+
+export const LOW_CONFIDENCE = 'low confidence';
+
+export function unflag(segment: Segment, about: string): void {
+  segment.reviewReasons = segment.reviewReasons.filter((r) => !r.includes(about));
+  segment.needsReview = segment.reviewReasons.length > 0;
 }
 
 export function flag(segment: Segment, reason: string): void {

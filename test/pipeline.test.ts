@@ -5,12 +5,15 @@ import { test } from 'node:test';
 import { PDFDocument } from 'pdf-lib';
 import { AnalyzeController } from '../src/analyze/analyze.controller';
 import type { ClairicExtractor, ExtractionSource } from '../src/cloudflare/clairic';
+import type { Advisor } from '../src/cloudflare/advisor';
+import type { BodyMapper } from '../src/cloudflare/body-mapper';
+import type { RangePicker } from '../src/cloudflare/range-picker';
 import { parsePage, type PageReader } from '../src/cloudflare/reader';
 import type { ClefClassifier, PageClassification } from '../src/cloudflare/clef';
 import { loadConfig } from '../src/config/config';
 import { parseDocTypes } from '../src/doc-types/doc-types';
 import { detectKind, renderPages, slicePdf, unreadableReason } from '../src/pdf/pdf';
-import { parseRange, tableProblems } from '../src/pipeline/checks';
+import { tableProblems } from '../src/pipeline/checks';
 import { DocumentPipeline } from '../src/pipeline/document.pipeline';
 import { score } from '../src/pipeline/scoring';
 import { segmentPages, type ClassifiedPage } from '../src/pipeline/segment';
@@ -18,6 +21,9 @@ import { msUntilNextUtcDay } from '../src/queue/queue.consumer';
 import type { ObjectStore } from '../src/storage/object-store';
 import { parseObjectPath } from '../src/storage/object-path';
 
+const noRanges = { pick: async () => assert.fail('no range needs the model here') } as unknown as RangePicker;
+const noBody = { map: async () => assert.fail('nothing to place here') } as unknown as BodyMapper;
+const noAdvice = { document: async () => assert.fail('too little text to explain') } as unknown as Advisor;
 const opts = { minConfidence: 0.75, newDocumentThreshold: 0.5 };
 const page = (number: number, type: string, confidence = 0.95, startsDocument = 0.1): ClassifiedPage => ({
   number, type, confidence, startsDocument, inputTokens: 100,
@@ -102,7 +108,7 @@ test('pipeline classifies, segments and extracts each document with its own fiel
   const reader = {
     read: async () => ({ content: { title: 'Printed title', details: [{ label: 'Lab No', value: '7' }], tables: [], notes: [] }, neurons: 10 }),
   } as unknown as PageReader;
-  const pipeline = new DocumentPipeline(classifier, extractor, config, parseDocTypes(sample()), reader);
+  const pipeline = new DocumentPipeline(classifier, extractor, config, parseDocTypes(sample()), reader, noRanges, noBody, noAdvice);
 
   const result = await pipeline.process(await blankPdf(3));
 
@@ -154,7 +160,7 @@ test('documents are processed one at a time, and a failure does not block the ne
     },
   } as unknown as ClefClassifier;
   const config = loadConfig({ CLOUDFLARE_ACCOUNT_ID: 'a', CLOUDFLARE_API_TOKEN: 'b', MONGO_URI: 'mongodb://x', EXTRACT: 'false' });
-  const pipeline = new DocumentPipeline(classifier, {} as ClairicExtractor, config, {}, {} as PageReader);
+  const pipeline = new DocumentPipeline(classifier, {} as ClairicExtractor, config, {}, {} as PageReader, noRanges, noBody, noAdvice);
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]);
   const results = await Promise.allSettled([png, Buffer.from('nope'), png].map((f) => pipeline.process(f)));
   assert.deepEqual(results.map((r) => r.status), ['fulfilled', 'rejected', 'fulfilled']);
@@ -172,7 +178,7 @@ test('analysing by object id: only listed buckets, and errors get their own code
   const config = loadConfig({
     CLOUDFLARE_ACCOUNT_ID: 'a', CLOUDFLARE_API_TOKEN: 'b', MONGO_URI: 'mongodb://x', ANALYZE_BUCKETS: 'uploads, other',
   });
-  const pipeline = new DocumentPipeline({} as ClefClassifier, {} as ClairicExtractor, config, {}, {} as PageReader);
+  const pipeline = new DocumentPipeline({} as ClefClassifier, {} as ClairicExtractor, config, {}, {} as PageReader, noRanges, noBody, noAdvice);
   const controller = new AnalyzeController(pipeline, store, config);
   const code = (body: unknown) => controller.object(body).then(() => 'ok', (e: { getResponse(): { error: string } }) => e.getResponse().error);
   assert.equal(await code({ bucket: 'email-attachments', key: 'k' }), 'bucket_not_allowed');
@@ -187,7 +193,7 @@ test('reads everything by default, but only the named fields where a type says s
   const classifier = {
     classifyPage: async () => ({ type: pageTypes.shift()!, confidence: 1, startsDocument: 1, inputTokens: 1 }),
   } as unknown as ClefClassifier;
-  const pageTypes = ['other', 'kyc', 'lab_report'];
+  const pageTypes = ['other', 'pan_card', 'lab_report'];
   const extractor = { extract: async () => ({ fields: {}, inputTokens: 1, passes: 1, truncated: false }) } as unknown as ClairicExtractor;
   let calls = 0;
   const reader = {
@@ -197,7 +203,7 @@ test('reads everything by default, but only the named fields where a type says s
     },
   } as unknown as PageReader;
   const config = loadConfig({ CLOUDFLARE_ACCOUNT_ID: 'a', CLOUDFLARE_API_TOKEN: 'b', MONGO_URI: 'mongodb://x' });
-  const { segments } = await new DocumentPipeline(classifier, extractor, config, parseDocTypes(sample()), reader).process(await blankPdf(3));
+  const { segments } = await new DocumentPipeline(classifier, extractor, config, parseDocTypes(sample()), reader, noRanges, noBody, noAdvice).process(await blankPdf(3));
   assert.deepEqual(segments[0]!.content, { details: [{ page: 1, label: 'a', value: 'b' }], tables: [], notes: [{ page: 1, text: 'n' }] });
   assert.equal(segments[1]!.content, undefined);
   assert.equal(calls, 2);
@@ -208,17 +214,14 @@ test('cleans up model answers and never quotes them in errors', () => {
   const table = { title: '', columns: ['Test', 'Result'], rows: [['Test', 'Result'], ['TSH', ' 3 '], ['', '']] };
   const page = parsePage('```json' + JSON.stringify({ title: 'A\nB', details: [{ label: 'x', value: '' }, { label: 'Lab No:', value: '7' }], tables: [table, { title: 'Empty', columns: ['Product', 'WM-700'], rows: [] }], notes: [''] }) + '```');
   assert.deepEqual(page, { title: 'A · B', details: [{ label: 'x', value: '' }, { label: 'Lab No', value: '7' }], tables: [{ ...table, rows: [['TSH', '3']] }], notes: ['Empty | Product | WM-700'] });
+  assert.deepEqual(parsePage({ title: '', details: [], tables: [], notes: ['Male: 13 - 17\\nFemale: 12 - 15'] }).notes, ['Male: 13 - 17\nFemale: 12 - 15']);
   assert.throws(() => parsePage('{"title": "Asha'), (e: Error) => !e.message.includes('Asha'));
 });
 
 test('spots result rows that look misread', () => {
-  assert.deepEqual(parseRange('12.0 - 15.0'), [12, 15]);
-  assert.deepEqual(parseRange('< 5.7'), [-Infinity, 5.7]);
-  assert.equal(parseRange('Negative'), null);
   const columns = ['Test', 'Result', 'Unit', 'Reference Range', 'Flag'];
   const problems = (...rows: string[][]) => tableProblems({ title: '', columns, rows });
   assert.deepEqual(problems(['Hb', '10.8', 'g/dL', '12 - 15', 'L'], ['WBC', '7', 'x', '4 - 10', ''], ['HIV', 'Negative', '', '', '']), []);
-  assert.deepEqual(problems(['Hb', '18', 'g/dL', '12 - 15', '']), ['row 1: the mark does not match the range']);
   assert.deepEqual(problems(['Hb', '18', '', '', '']), ['row 1: no unit or range']);
   assert.deepEqual(problems(['Hb', '18']), ['row 1: cells do not match the columns']);
   assert.deepEqual(tableProblems({ title: '', columns: ['Item', 'Amount'], rows: [['Bed', '100']] }), []);

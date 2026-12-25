@@ -54,11 +54,23 @@ READ EVERYTHING: mistral-small-3.1, one call per page
 NAMED FIELDS: clairic, one or more calls per document
   │  9. Only for types that list fields: fixed names, with a confidence
   ▼
+COMPARE: results against the range printed on the report itself
+  │ 10. Code reads plain ranges and does all the comparing. For longer ones ("Men 13-17,
+  │     Women 12-15") deepseek-v4.1-flash picks the part for the patient's sex and age;
+  │     it is sent no name and no result. Unclear means "check", never a guess
+  │     Lab reports: each result is graded (attention, borderline, normal) and the model
+  │     places each test name on a part of the body, for the summary in Folio
+  ▼
+EXPLAIN: what each document means for its owner
+  │ 11. Explains each document: names and contacts are removed from its text, then deepseek
+  │     writes a summary, dates and to-dos, reviews a resume, or names an "other" document.
+  │     Code drops whatever the text does not hold. ID cards are never sent
+  ▼
 CHECK
-  │ 10. Marks a document for review: low confidence, a high/low mark that does not
+  │ 12. Marks a document for review: low confidence, a high/low mark that does not
   │     match its range, a result with no unit or range, or a page that failed
   ▼
 RESULT
-  ├──► A. MongoDB "email_ai_results"   11. Saved, then the queue message is deleted
-  └──► B. Returned to the caller       11. Nothing is stored
+  ├──► A. MongoDB "email_ai_results"   13. Saved, then the queue message is deleted
+  └──► B. Returned to the caller       13. Nothing is stored
 ```

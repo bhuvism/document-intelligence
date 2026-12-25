@@ -10,8 +10,22 @@ Handles mixed PDF bundles. Runs beside Emailroom and never slows its ingestion.
   documents are read too. Set `"extract": "fields_only"` on a type to switch it off.
 - **Named fields:** `@cf/cloudflare/clairic` (preview), one call per document whose type lists
   `fields`. For values that need a fixed name and a confidence.
-- **Checks:** a high/low mark that disagrees with its printed range, or a result with no unit
-  or range, marks the document for review.
+- **Compare:** each result with the range printed next to it (`comparisons`). Code compares;
+  `@cf/deepseek-ai/deepseek-v4.1-flash-1214` (needs Workers Paid) only picks the part of a longer
+  range that applies to the patient, and a limit that is not printed there is refused.
+  Each compared result gets a `level`: `attention`, `borderline` (the report's own borderline
+  band, or within 5% of a limit) or `normal`. In a `lab_report` it also gets a body `area`
+  and a health `topic`, chosen by the same model from the test's name alone.
+  `COMPARE=false` switches it off; `MATCH_MODEL` changes the model.
+- **Insights:** what the document means for its owner (`insights`), by the same DeepSeek model.
+  `"insights"` on a type picks the kind: `document` (the default: summary, dates, amounts, what it
+  asks for), `resume` (a review for the person's level) or `none`; `"focus"` says what to look for.
+  Documents of type `other`, or of an unsure type, also get a `name`, such as "Warranty card".
+  Names, contacts and long numbers are removed from the text first (`src/pipeline/redact.ts`), as
+  far as they can be recognised. A remark, date or amount that the text does not hold is dropped.
+  Identity documents never go to this model. `INSIGHTS=false` switches it off.
+- **Checks:** a high/low mark that disagrees with its printed range, a result that cannot be
+  compared, or one with no unit or range, marks the document for review.
 
 Document types and their fields live in MongoDB: the `application_configurations`
 document with `usage: "document_types"` (start from

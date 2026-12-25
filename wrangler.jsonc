@@ -25,6 +25,9 @@
     "NEW_DOCUMENT_THRESHOLD": "0.5",
     "MAX_PAGES": "60",
     "EXTRACT": "true",
+    "COMPARE": "true",
+    "INSIGHTS": "true",
+    "MATCH_MODEL": "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
     // Buckets other Workers may name in POST /analyze/object. The R2 key must be able to read them.
     "ANALYZE_BUCKETS": "folio-uploads"
   }

@@ -9,7 +9,8 @@ const NEURONS_PER_INPUT_TOKEN = 0.351 / 0.011 / 1000;
 const NEURONS_PER_OUTPUT_TOKEN = 0.555 / 0.011 / 1000;
 const MAX_OUTPUT_TOKENS = 8000;
 
-const text = z.string().transform((s) => s.trim());
+// The model sometimes writes a line break as the two characters \n.
+const text = z.string().transform((s) => s.replace(/\\n/g, '\n').trim());
 const pageSchema = z.object({
   title: text,
   details: z.array(z.object({ label: text, value: text })),

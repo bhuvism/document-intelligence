@@ -12,6 +12,10 @@ const schema = z.record(
     // Copy out all content, or only the fields listed below.
     extract: z.enum(['everything', 'fields_only']).default('everything'),
     fields: z.record(z.string(), fieldSpec).default({}),
+    // "document" explains it, "resume" reviews it, "none" leaves it alone.
+    insights: z.enum(['document', 'resume', 'none']).default('document'),
+    // What the explanation should look for, such as "notice period and deposit".
+    focus: z.string().optional(),
   }),
 );
 
