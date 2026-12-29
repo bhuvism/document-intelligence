@@ -52,8 +52,20 @@ Settings go behind the name:
   files are ordinary documents, so `special` calls DeepSeek for none of them.
 - `RATE=10 MINUTES=60`: `steady`. `UPTO=30 MINUTES=3`: `rising`, in steps of 5 a minute.
 
-**Restart test:** start `npm run loadtest -- steady MINUTES=5`, and after two minutes run
-`npm run loadtest:setup` in another terminal. Some files take longer, but none may fail.
+**Crash test:** does a file survive when its container dies? Start this:
+
+    npm run loadtest -- steady RATE=20 MINUTES=5 EXPLAIN=special
+
+After two minutes, run this in another terminal:
+
+    npm run loadtest -- crash
+
+It ends all containers of the test copy at once and says how many files they were working on. No file may
+fail. The interrupted ones show many seconds "waiting", because that includes the lost try. The command
+works only with fake AI, so never on the live service.
+
+A deploy is no crash test: a busy Durable Object keeps its old code for up to five minutes, and a
+container is only replaced after that, if the code or a setting changed.
 
 Each test first sends one small file, which wakes the container and is not counted.
 

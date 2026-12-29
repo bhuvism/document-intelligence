@@ -34,7 +34,7 @@ const TESTS = {
   }),
   // Quiet traffic, then many files at one moment: do they wait, or fail?
   spike: () => ({ quiet: perMinute(5, '1m'), spike: atOnce(num('COUNT', 100), { startTime: '1m' }) }),
-  // The same traffic for a long time: does memory or time keep growing? Also for the restart test.
+  // The same traffic for a long time: does memory or time keep growing? Also for the crash test.
   steady: () => ({ steady: perMinute(num('RATE', 10), `${num('MINUTES', 60)}m`) }),
   // App A sends many files at once while app B sends one now and then: how long does B wait?
   apps: () => ({ a: atOnce(num('COUNT', 40), { env: { APP: 'a' } }), b: perMinute(2, '4m', { env: { APP: 'b' }, startTime: '5s' }) }),

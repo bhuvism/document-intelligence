@@ -163,7 +163,7 @@ An app sets its usual choice on its service binding, next to its name:
 One request can ask for something else: `POST /jobs?explain=all&extract=everything`. This also works on
 `/jobs/object`, `/analyze` and `/analyze/object`. A wrong word in the request is `400 bad_request`, and
 in the binding `500 bad_settings`. A type's own `extract` and `insights` settings in MongoDB still apply:
-an identity card is never explained. folio sets nothing, so it gets everything.
+an identity card is never explained. Folio uses `explain: "special"` and gets everything read.
 
 An app that sends many ordinary documents should use `special` or `none`: DeepSeek allows only 18
 calls a minute (see "Scaling").

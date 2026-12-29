@@ -140,6 +140,13 @@ export class ConsumerHost extends DurableObject<Env> {
     return more;
   }
 
+  /** For the load tests: ends the container at once, as a crash would, and says how many files it was working on. */
+  async crash(): Promise<number> {
+    const files = this.ctx.container!.running ? this.analyzing : 0;
+    await this.ctx.container!.destroy();
+    return files;
+  }
+
   private async waitUntilReady(): Promise<void> {
     const deadline = Date.now() + START_TIMEOUT_MS;
     while (Date.now() < deadline) {
@@ -243,6 +250,11 @@ export class Analyzer extends WorkerEntrypoint<Env, { app?: string; explain?: st
     const needs = parseNeeds((name) => searchParams.get(name), usual);
     if (!needs) return Response.json({ error: 'bad_request' }, { status: 400 });
     if (pathname === '/jobs' || pathname.startsWith('/jobs/')) return jobApi(request, app, needs, this.env.JOBS.getByName(BOARD_NAME), this.env.JOB_FILES);
+    // FAKE_AI is only on in the test copy, so nobody can do this to the live service.
+    if (pathname === '/test/crash' && request.method === 'POST' && this.env.FAKE_AI === 'true') {
+      const names = Array.from({ length: hostCount(this.env.CONTAINERS) }, (_, n) => hostName(n));
+      return Response.json(await Promise.all(names.map(async (name) => ({ container: name, files: await this.env.CONSUMER.getByName(name).crash() }))));
+    }
     const named = new Request(request);
     for (const name of OUR_HEADERS) named.headers.delete(name);
     named.headers.set('X-App', app);
