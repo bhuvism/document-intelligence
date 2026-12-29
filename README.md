@@ -1,95 +1,144 @@
 # document-intelligence
 
-Finds out what each document in a file is, and copies out what it says.
+[![ci](https://github.com/bhuvism/document-intelligence/actions/workflows/ci.yaml/badge.svg)](https://github.com/bhuvism/document-intelligence/actions/workflows/ci.yaml)
 
-## 1. Run it locally
+Send it a PDF with mixed pages: a bill, a lab report, an identity card. It finds out where each
+document starts, what it is and what it says, and returns that as JSON.
 
-You need Node.js 22 or newer, Docker, and a Cloudflare API token with the **Workers AI**
-permission. Pages are sent to Cloudflare Workers AI, so use made-up or approved documents.
+Reading a page takes an AI model seconds, and every model has a limit of calls per minute. So the
+real work of this project is everything around the models: **what happens when 100 files arrive at
+once, a container dies, or an account runs into a limit.**
+
+TypeScript · NestJS · Cloudflare Workers, Containers, Durable Objects, R2, D1 and Workers AI
+
+## Results
+
+About 100 scanned 6-page files sent at the same moment. Each test showed the next bottleneck:
+
+| What limited it | What changed | All files done after | Files a minute, once busy |
+|---|---|---|---|
+| One container, 8 files at a time | *(start)* | 10 min 12 s | 10 |
+| Places in the container | A second container, with one shared count of AI calls | 6 min 18 s | 18 |
+| One model's limit of calls per minute | That model is only called where the caller needs it ¹ | 5 min 10 s | 23 |
+| Half a processor core for 8 files | A full core | **3 min 56 s** | **28** |
+
+No file failed in any of these tests.
+
+How to read this: the AI was **simulated**, with the response times of a real run, so the tests cost
+almost nothing. Limits, PDF work and memory were real, on Cloudflare. Each row is one run.
+¹ From this row on, the files got no written explanation. With explanations, the limit is still 18 a minute.
+
+The method and all tests are in [docs/LOAD-TEST.md](docs/LOAD-TEST.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    app["Calling app"]
+    api["Worker<br/>private entrypoint"]
+    board["Job board<br/>Durable Object + SQLite"]
+    r2[("R2<br/>files, results")]
+    pool["Containers<br/>2, with 8 files each<br/>started when needed"]
+    limits["Shared call counter<br/>Durable Object"]
+    ai["Workers AI<br/>a model for each step"]
+    usage[("D1<br/>tokens, cost")]
+    app -->|"file → job ID<br/>job ID → result"| api
+    api -->|"add job"| board
+    api --> r2
+    board -->|"when a place is free"| pool
+    board -->|"store result"| r2
+    pool -->|"1. may I call?"| limits
+    pool -->|"2. read pages"| ai
+    pool -.->|"every minute"| usage
+```
+
+Inside a container, a file goes through fixed steps, each with the model that suits it:
+
+**sort the pages** → **read named fields** → **copy out everything** → **compare lab results with their ranges** → **explain**
+
+Every step is described in [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
+
+## Decisions and their price
+
+**A job board instead of a plain queue.** It has to know how many files each container holds, let a
+small app pass a busy one, recognise a file sent twice, and tell a caller how its job is doing.
+*Price:* one object coordinates everything, and retries are my own code to maintain.
+
+**Work may be repeated, but not lost.** Jobs and files are stored before anything starts. If a
+container dies, its jobs go back to their old place in line, for three tries in all. A last try runs
+alone, so a file that crashes containers takes no other file down.
+*Price:* the AI calls of an interrupted file are paid for twice.
+
+**Eight files per container.** A file mostly waits for models, so one at a time wastes the container.
+Memory sets the upper end: eight 60-page scans peaked at 1.3 GB of 3 GB.
+*Price:* the files share one core. With half a core, that was the bottleneck.
+
+**One count of AI calls for all containers.** The limits are per account, so two containers that each
+count for themselves would go over. A call that is over the limit waits instead of failing.
+*Price:* one extra question before every call, about 0.01 s when the container is not busy. If the
+counter does not answer, each container keeps to its share of the limit.
+
+**A fixed workflow, not an agent.** The steps are the same for every file, so there is nothing for a
+model to decide. Cost and time stay predictable, and a mistake can be traced to one step. Models read
+and recognise; code compares, calculates and drops quotes, dates and numbers that are not in the document.
+*Price:* a new kind of task needs new code.
+
+## What each file costs
+
+Every AI call is recorded with its page, model, tokens and waiting time, but never with a file name or
+any text. `npm run usage` turns that into the cost of each job and page. Thirty real 3-page files
+cost **just under 1 cent each** in AI calls, at list prices.
+
+An app that needs less pays less. In a local test with simulated AI, the same 6-page file took:
+
+| The app asks for | Time |
+|---|---|
+| Everything | 40 s |
+| No explanation for ordinary documents | 27 s |
+| Only classification and named fields | 9 s |
+
+## Try it
+
+You need Node.js 24 and Docker. The tests need neither an account nor a database:
 
 ```bash
-npm install
-cp .env.example .env      # fill in CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN
+npm ci
+npm test
+```
+
+To read a made-up file:
+
+```bash
+cp .env.example .env
 
 # MongoDB, with the sample document types
 docker run -d --name di-mongo -p 27017:27017 mongo:7
 until docker exec di-mongo mongosh --quiet --eval "db.version()" >/dev/null 2>&1; do sleep 1; done
 docker exec -i di-mongo mongoimport --quiet -d emailroom -c application_configurations < mongo/document-types.sample.json
 
-# Make a sample PDF and read it
 node scripts/make-sample.mjs
-npm run try -- file:samples/synthetic-bundle.pdf
+FAKE_AI=true CLOUDFLARE_ACCOUNT_ID=none CLOUDFLARE_API_TOKEN=none npm run try -- file:samples/synthetic-bundle.pdf
 ```
 
-The full result is written to `results/`.
+This uses simulated AI, so the answers are made up. For real ones, put your Cloudflare account ID and a
+token with the **Workers AI** permission in `.env`, and leave out the three settings before
+`npm run try`. Pages are then sent to Cloudflare, so use only made-up or approved documents.
 
-Ask Claude to run it without any hassle.
+Deploying, settings and limits: [docs/SETUP.md](docs/SETUP.md).
 
-## 2. How it works, end to end
+## Not proven yet
 
-```text
-WORK ARRIVES, one of two ways
-A. Email attachments                       B. Another Worker, such as Folio
-SQS queue { mongo_id }                     POST /analyze/object { bucket, key }
-  │  1. A timer checks the queue             │  1. Comes over a private service binding
-  │     every minute                         │     (POST /analyze takes the file itself;
-  │                                          │     POST /analyze/read stops after step 8
-  │                                          │     and skips 6 and 7: it only copies pages)
-  └────────────────────┬─────────────────────┘
-                       ▼
-Worker (worker/index.ts)
-  │     B can also send a job (POST /jobs or /jobs/object): it gets an ID at once and asks for the
-  │     result later (GET /jobs/<id>). The job board starts it again after a crash or restart
-  │  2. Starts a container if none has a free place (up to CONTAINERS), and stops it after 5 quiet minutes
-  ▼
-Containers (NestJS): each works on up to 8 files at once, the others wait their turn.
-  │     Before every AI call they ask the Worker, which counts the calls of all of them together
-  ├──► MongoDB               3. At startup: loads the document types and their fields
-  ├──► R2 or S3              4. Reads the file
-  │  5. Turns every page into an image
-  ▼
-CLASSIFY: clef-2, one call per page
-  │  6. Which type is this page? Does a new document start here?
-  │  7. Neighbouring pages of one document are joined
-  ▼
-READ EVERYTHING: mistral-small-3.1, one call per page
-  │  8. Copies out details, tables and notes as printed. Needs no configuration,
-  │     and is skipped for types set to "fields_only", such as identity papers
-  ▼
-NAMED FIELDS: clairic, one or more calls per document
-  │  9. Only for types that list fields: fixed names, with a confidence
-  ▼
-COMPARE: results against the range printed on the report itself
-  │ 10. Code reads plain ranges and does all the comparing. For longer ones ("Men 13-17,
-  │     Women 12-15") deepseek-v4.1-flash picks the part for the patient's sex and age;
-  │     it is sent no name and no result. Unclear means "check", never a guess
-  │     Lab reports: each result is graded (attention, borderline, normal) and the model
-  │     places each test name on a part of the body, for the summary in Folio
-  ▼
-EXPLAIN: what each document means for its owner
-  │     Only as far as the calling app needs it: every document, only lab reports and resumes, or none
-  │ 11. Explains each document: names and contacts are removed from its text, then deepseek,
-  │     in one call for the whole file,
-  │     writes a summary, dates and to-dos, reviews a resume, or names an "other" document.
-  │     Code drops whatever the text does not hold. ID cards are never sent
-  ▼
-CHECK
-  │ 12. Marks a document for review: low confidence, a high/low mark that does not
-  │     match its range, a result with no unit or range, or a page that failed
-  ▼
-RESULT
-  ├──► A. MongoDB "email_ai_results"   13. Saved, then the queue message is deleted
-  └──► B. Returned to the caller       13. Nothing is stored; for a job, the result for one day
+- **Hours of steady load.** The test exists, but has not been run.
+- **A container dying under load on Cloudflare.** Tested locally: one of two was killed halfway, and all 20 files finished.
+- **Real AI under heavy load.** Simulated AI cannot show how Workers AI itself behaves then.
+- **More than about 37 files a minute.** There the next model's limit is reached, and only Cloudflare can raise it.
+- **Accuracy at scale.** It was checked on small, mostly made-up sets.
 
-USAGE of every AI call, on all paths
-  │ 14. Model, page, tokens, neurons, seconds and waiting time. Never a file name or any text
-  ├──► `usage` in the reply to B
-  └──► D1 database: the Worker collects the records every minute (npm run usage)
+## Where to look
 
-CLAIM QUESTIONS from Folio, which need judgement but no file
-POST /claims/match    Bill lines + agreed items → which item is each line, and is it already
-  │                   part of a package? GLM 5.3 answers, DeepSeek answers independently, and
-  │                   a line is "sure" only if both name the same item. No patient name, no amounts
-POST /claims/fields   Printed amounts with labels → which one is the co-pay, the TDS and so on.
-                      The answer is a position in the list, so an amount cannot be made up
-```
+| | |
+|---|---|
+| [worker/job-store.ts](worker/job-store.ts) | who gets the next free place, retries, repeated requests |
+| [worker/ai-limits.ts](worker/ai-limits.ts), [src/cloudflare/call-book.ts](src/cloudflare/call-book.ts) | the shared count of AI calls |
+| [src/pipeline/document.pipeline.ts](src/pipeline/document.pipeline.ts) | the steps of a file |
+| [src/cloudflare/fake-ai.ts](src/cloudflare/fake-ai.ts), [load-test/](load-test) | how load is tested without paying for AI |

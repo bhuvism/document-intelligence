@@ -207,8 +207,9 @@ See [LOAD-TEST.md](LOAD-TEST.md).
 
 One container works on `FILES_AT_ONCE` files (8), because nearly all of the time is spent
 waiting for the models. PDFs are still opened one at a time: that is the step that needs memory.
-In load tests with fake AI and half a processor core, that gave about 11 typical 6-page files a
-minute. A container now has a full core (`vcpu` in `worker/instance.ts`), which is not yet measured.
+In load tests with fake AI and half a processor core, one container did about 11 typical 6-page
+files a minute. Two containers with a full core each (`vcpu` in `worker/instance.ts`) did about 28,
+with `explain: "special"`. The README has the results of each step.
 
 - `memoryMib` in `worker/instance.ts` (3 GB) has room for 8: eight 60-page scans of 43 MB peaked at
   1,318 MB. More than 8 needs a new measurement, because running out of memory stops every
@@ -230,7 +231,7 @@ only inside the container. If there is no answer, it keeps to its share of the l
 
 | Limit | Files a minute |
 |---|---|
-| One container | about 11, measured with half a core |
+| Two containers, a full core each | about 28 |
 | DeepSeek, 18 calls a minute | 18, counting only files that are explained |
 | clairic, 150 | about 37 |
 | mistral-small-3.1, 270 | 45 |

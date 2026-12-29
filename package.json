@@ -1,10 +1,10 @@
 {
   "name": "document-intelligence",
   "version": "0.1.0",
-  "description": "Classifies insurance claim documents (including mixed PDF bundles) and extracts their fields using Cloudflare Workers AI",
+  "description": "Sorts and reads mixed PDF bundles with Cloudflare Workers AI, built to stay reliable under load",
   "private": true,
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
