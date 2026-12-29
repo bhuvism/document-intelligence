@@ -52,6 +52,29 @@ export async function renderPages(file: Buffer, scale: number, maxPages: number)
   return pages;
 }
 
+/**
+ * The text stored in a PDF, page by page: exact where there is any, so it can
+ * confirm what a model read. Null for a page without text, such as a scan.
+ */
+export async function textLayer(file: Buffer): Promise<(string | null)[]> {
+  if (detectKind(file) !== 'pdf') return [null];
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task = getDocument({ data: new Uint8Array(file), useSystemFonts: true, verbosity: 0 });
+  try {
+    const document = await task.promise;
+    const pages: (string | null)[] = [];
+    for (let n = 1; n <= document.numPages; n++) {
+      const page = await document.getPage(n);
+      const { items } = await page.getTextContent();
+      pages.push(items.map((i) => ('str' in i ? i.str + (i.hasEOL ? '\n' : ' ') : '')).join('').trim() || null);
+      page.cleanup();
+    }
+    return pages;
+  } finally {
+    await task.destroy();
+  }
+}
+
 /** A new PDF holding pages first..last (1-based, inclusive). */
 export async function slicePdf(file: Buffer, first: number, last: number): Promise<Buffer> {
   const source = await PDFDocument.load(file);

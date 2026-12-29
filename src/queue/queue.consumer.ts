@@ -5,6 +5,7 @@ import { APP_CONFIG, type AppConfig } from '../config/config';
 import { unreadableReason } from '../pdf/pdf';
 import { DocumentPipeline } from '../pipeline/document.pipeline';
 import { ObjectStore } from '../storage/object-store';
+import { UsageLog } from '../usage/usage';
 import { ResultsRepository } from './results.repository';
 
 const VISIBILITY_SECONDS = 900;
@@ -30,6 +31,7 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
     private readonly pipeline: DocumentPipeline,
     private readonly store: ObjectStore,
     private readonly results: ResultsRepository,
+    private readonly usage: UsageLog,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -80,7 +82,7 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
         if (!att.s3_bucket || !att.s3_key || (await this.results.alreadyDone(mongoId, att.file_guid))) continue;
         const file = await this.readAttachment(att.s3_bucket, att.s3_key);
         try {
-          const result = await this.pipeline.process(file);
+          const { result } = await this.usage.track({ app: 'emailroom', route: 'email', pageCount: (r) => r.pageCount }, () => this.pipeline.process(file));
           await this.results.save(mongoId, att.file_guid, { result });
           const found = result.segments.map((s) => `${s.type}[${s.pages.join('-')}]${s.needsReview ? '(review)' : ''}`);
           this.log.log(`mongo_id=${mongoId} saved: ${found.join(', ')} ~${result.usage.estimatedNeurons} neurons`);

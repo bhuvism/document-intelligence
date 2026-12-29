@@ -1,0 +1,46 @@
+// A second copy of the service, only for load tests: same code, own container, own usage records.
+// It never reads the email queue. Set it up with: npm run loadtest:setup
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "document-intelligence-test",
+	"main": "worker/index.ts",
+	"compatibility_date": "2026-12-22",
+	"observability": { "enabled": true },
+	"triggers": { "crons": ["* * * * *"] },
+	"workers_dev": false,
+	"preview_urls": false,
+	"containers": [
+		{
+			"class_name": "ConsumerHost",
+			"scheduling_policy": "durable_object",
+			"images": { "base": { "dockerfile": "./Dockerfile" } }
+		}
+	],
+	"durable_objects": { "bindings": [{ "name": "CONSUMER", "class_name": "ConsumerHost" }, { "name": "JOBS", "class_name": "JobBoard" }, { "name": "AI_LIMITS", "class_name": "AiLimits" }] },
+	"exports": {
+		"ConsumerHost": { "type": "durable-object", "storage": "sqlite" },
+		"JobBoard": { "type": "durable-object", "storage": "sqlite" },
+		"AiLimits": { "type": "durable-object", "storage": "sqlite" }
+	},
+	"r2_buckets": [{ "binding": "JOB_FILES", "bucket_name": "document-intelligence-test-jobs" }],
+	"d1_databases": [
+		{ "binding": "USAGE_DB", "database_name": "document-intelligence-test-usage", "migrations_dir": "migrations" }
+	],
+	"vars": {
+		"QUEUE_ENABLED": "false",
+		// Made-up answers, free of charge. `npm run loadtest:setup -- real` switches to the real models.
+		"FAKE_AI": "true",
+		// Keep the rest the same as in wrangler.jsonc, or the results say nothing about the live service.
+		"RENDER_SCALE": "1.2",
+		"MIN_CONFIDENCE": "0.75",
+		"NEW_DOCUMENT_THRESHOLD": "0.5",
+		"MAX_PAGES": "60",
+		"FILES_AT_ONCE": "8",
+		"CONTAINERS": "2",
+		"EXTRACT": "true",
+		"COMPARE": "true",
+		"INSIGHTS": "true",
+		"MATCH_MODEL": "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+		"CLAIM_MODEL": "@cf/zai-org/glm-5.3"
+	}
+}

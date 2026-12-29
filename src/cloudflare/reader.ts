@@ -1,12 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
+import { neuronsFor } from '../usage/prices';
 import { WorkersAiClient } from './workers-ai.client';
 
 export const READER_MODEL = '@cf/mistralai/mistral-small-3.1-24b-instruct';
 
-// USD per million tokens / USD per neuron, from the Workers AI pricing page.
-const NEURONS_PER_INPUT_TOKEN = 0.351 / 0.011 / 1000;
-const NEURONS_PER_OUTPUT_TOKEN = 0.555 / 0.011 / 1000;
 const MAX_OUTPUT_TOKENS = 8000;
 
 // The model sometimes writes a line break as the two characters \n.
@@ -68,7 +66,7 @@ export class PageReader {
     const answer = result.choices?.[0]?.message?.content ?? result.response;
     return {
       content: parsePage(answer),
-      neurons: prompt_tokens * NEURONS_PER_INPUT_TOKEN + completion_tokens * NEURONS_PER_OUTPUT_TOKEN,
+      neurons: neuronsFor(READER_MODEL, prompt_tokens, completion_tokens),
     };
   }
 }

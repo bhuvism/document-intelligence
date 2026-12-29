@@ -1,0 +1,17 @@
+// The door for k6: takes a request with the key and passes a made-up file to the test copy
+// over the private link, the way another app would.
+{
+	"$schema": "../node_modules/wrangler/config-schema.json",
+	"name": "document-intelligence-load-test",
+	"main": "worker.ts",
+	"compatibility_date": "2026-12-22",
+	"observability": { "enabled": true },
+	"workers_dev": true,
+	"preview_urls": false,
+	// run_worker_first: no file is handed out without passing the key check.
+	"assets": { "directory": "files", "binding": "FILES", "run_worker_first": true },
+	"services": [
+		{ "binding": "APP_A", "service": "document-intelligence-test", "entrypoint": "Analyzer", "props": { "app": "load-test-a" } },
+		{ "binding": "APP_B", "service": "document-intelligence-test", "entrypoint": "Analyzer", "props": { "app": "load-test-b" } }
+	]
+}

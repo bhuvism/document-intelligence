@@ -10,3 +10,4 @@ samples
 *.pdf
 bundles.json
 worker
+load-test

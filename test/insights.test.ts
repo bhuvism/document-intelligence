@@ -41,15 +41,64 @@ test('counts overlapping jobs once', () => {
   assert.deepEqual([null, 35, 36, 95, 96].map(levelFor), ['early', 'early', 'mid', 'mid', 'senior']);
 });
 
+const entry = (document: number, over: object = {}) => ({ document, name: 'Letter', summary: `About ${document}.`, dates: [], amounts: [], actions: [], ...over });
+
+test('explains all documents of a file in one call, each only from its own text', async () => {
+  const calls: { documents: { document: number; text: string }[] }[] = [];
+  const matcher = { ask: async (_p: string, data: never) => {
+    calls.push(data);
+    // Out of order, and the first is given an amount that is only in the second.
+    return { neurons: 1, answer: { documents: [
+      entry(2, { summary: 'Two.', amounts: [{ label: 'Paid', value: '₹ 200' }] }),
+      entry(1, { summary: 'You pay 200.', amounts: [{ label: 'Paid', value: '₹ 200' }, { label: 'Due', value: '₹ 100' }] }),
+    ] } };
+  } } as unknown as Matcher;
+  const { answers: out, neurons } = await new Advisor(matcher).documents([{ text: 'Due ₹ 100', type: null }, { text: 'Paid ₹ 200', type: 'Receipt' }], today);
+  assert.equal(calls.length, 1);
+  assert.equal(neurons, 1);
+  assert.deepEqual(out.map((o) => [o!.insights.summary, o!.insights.amounts.map((m) => m.value)]), [['', ['₹ 100']], ['Two.', ['₹ 200']]]);
+});
+
+test('a document left out or answered badly is asked again alone', async () => {
+  const asked: number[] = [];
+  const advisor = (first: unknown) => new Advisor({ ask: async (_p: string, data: { documents: { text: string }[] }) => {
+    asked.push(data.documents.length);
+    if (data.documents.length > 1) return { neurons: 1, answer: first };
+    return { neurons: 1, answer: data.documents[0]!.text === 'hopeless' ? {} : { documents: [entry(1)] } };
+  } } as unknown as Matcher);
+  const docs = ['a', 'b', 'hopeless'].map((text) => ({ text, type: null }));
+  const { answers: out } = await advisor({ documents: [entry(1), { document: 2, name: 'half' }, entry(9)] }).documents(docs, today);
+  assert.deepEqual(asked, [3, 1, 1]);
+  assert.deepEqual(out.map(Boolean), [true, true, false]);
+  await assert.rejects(new Advisor({ ask: async () => { throw new Error('HTTP 500'); } } as unknown as Matcher).documents(docs, today), /500/);
+});
+
+test('long or many documents are spread over a few calls', async () => {
+  const sizes: number[] = [];
+  const advisor = new Advisor({ ask: async (_p: string, data: { documents: unknown[] }) => {
+    sizes.push(data.documents.length);
+    return { neurons: 1, answer: { documents: data.documents.map((_, i) => entry(i + 1)) } };
+  } } as unknown as Matcher);
+  const run = async (n: number, chars: number) => {
+    sizes.length = 0;
+    await advisor.documents(Array.from({ length: n }, () => ({ text: 'x'.repeat(chars), type: null })), today);
+    return [...sizes];
+  };
+  assert.deepEqual(await run(20, 100), [8, 8, 4]);
+  assert.deepEqual(await run(3, 90_000), [2, 1]); // each is cut to 24,000 characters
+  assert.deepEqual(await run(0, 0), []);
+});
+
 test('drops document insights that the text does not support', async () => {
-  const { name, insights } = await new Advisor(answers({
-    name: 'Warranty card', summary: 'Covers your mixer until 5 June 2028.',
+  const { answers: [first] } = await new Advisor(answers({ documents: [{
+    document: 1, name: 'Warranty card', summary: 'Covers your mixer until 5 June 2028.',
     dates: [{ label: 'Warranty ends', date: '2028-06-05', printed: '05/06/2028', role: 'expiry' }, { label: 'Made up', date: '2029-01-01', printed: '01/01/2029', role: 'expiry' }],
-    amounts: [{ label: 'Price', value: '₹ 4,999' }, { label: 'Fee', value: '₹ 99' }],
+    amounts: [{ label: 'Price', value: '₹ 4,999' }, { label: 'Fee', value: '₹ 99' }, { label: 'Deposit', value: 'INR 1,500' }, { label: 'Part of a number', value: '₹ 999' }],
     actions: [{ action: 'Register it online', quote: 'register within 30 days' }, { action: 'See a lawyer', quote: 'legal advice' }],
-  })).document('Mixer ₹ 4,999. Valid until 05/06/2028. Please register within 30 days.', { type: null, today });
+  }] })).documents([{ text: 'Mixer ₹ 4,999. Deposit Rs.1,500. Valid until 05/06/2028. Please register within 30 days.', type: null }], today);
+  const { name, insights } = first!;
   assert.equal(name, 'Warranty card');
-  assert.deepEqual([insights.dates.length, insights.amounts.length, insights.actions], [1, 1, ['Register it online']]);
+  assert.deepEqual([insights.dates.length, insights.amounts.map((m) => m.value), insights.actions], [1, ['₹ 4,999', '1,500'], ['Register it online']]);
   assert.equal(insights.summary, 'Covers your mixer until 5 June 2028.');
 });
 

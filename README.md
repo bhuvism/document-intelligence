@@ -32,13 +32,18 @@ WORK ARRIVES, one of two ways
 A. Email attachments                       B. Another Worker, such as Folio
 SQS queue { mongo_id }                     POST /analyze/object { bucket, key }
   │  1. A timer checks the queue             │  1. Comes over a private service binding
-  │     every minute                         │     (POST /analyze takes the file itself)
+  │     every minute                         │     (POST /analyze takes the file itself;
+  │                                          │     POST /analyze/read stops after step 8
+  │                                          │     and skips 6 and 7: it only copies pages)
   └────────────────────┬─────────────────────┘
                        ▼
 Worker (worker/index.ts)
-  │  2. Starts the container if it is stopped, and stops it after 5 quiet minutes
+  │     B can also send a job (POST /jobs or /jobs/object): it gets an ID at once and asks for the
+  │     result later (GET /jobs/<id>). The job board starts it again after a crash or restart
+  │  2. Starts a container if none has a free place (up to CONTAINERS), and stops it after 5 quiet minutes
   ▼
-Container (NestJS)
+Containers (NestJS): each works on up to 8 files at once, the others wait their turn.
+  │     Before every AI call they ask the Worker, which counts the calls of all of them together
   ├──► MongoDB               3. At startup: loads the document types and their fields
   ├──► R2 or S3              4. Reads the file
   │  5. Turns every page into an image
@@ -62,7 +67,9 @@ COMPARE: results against the range printed on the report itself
   │     places each test name on a part of the body, for the summary in Folio
   ▼
 EXPLAIN: what each document means for its owner
-  │ 11. Explains each document: names and contacts are removed from its text, then deepseek
+  │     Only as far as the calling app needs it: every document, only lab reports and resumes, or none
+  │ 11. Explains each document: names and contacts are removed from its text, then deepseek,
+  │     in one call for the whole file,
   │     writes a summary, dates and to-dos, reviews a resume, or names an "other" document.
   │     Code drops whatever the text does not hold. ID cards are never sent
   ▼
@@ -72,5 +79,17 @@ CHECK
   ▼
 RESULT
   ├──► A. MongoDB "email_ai_results"   13. Saved, then the queue message is deleted
-  └──► B. Returned to the caller       13. Nothing is stored
+  └──► B. Returned to the caller       13. Nothing is stored; for a job, the result for one day
+
+USAGE of every AI call, on all paths
+  │ 14. Model, page, tokens, neurons, seconds and waiting time. Never a file name or any text
+  ├──► `usage` in the reply to B
+  └──► D1 database: the Worker collects the records every minute (npm run usage)
+
+CLAIM QUESTIONS from Folio, which need judgement but no file
+POST /claims/match    Bill lines + agreed items → which item is each line, and is it already
+  │                   part of a package? GLM 5.3 answers, DeepSeek answers independently, and
+  │                   a line is "sure" only if both name the same item. No patient name, no amounts
+POST /claims/fields   Printed amounts with labels → which one is the co-pay, the TDS and so on.
+                      The answer is a position in the list, so an amount cannot be made up
 ```

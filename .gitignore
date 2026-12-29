@@ -11,3 +11,4 @@ bundles.json
 !.env.production.example
 .dev.vars*
 .wrangler/
+load-test/files/

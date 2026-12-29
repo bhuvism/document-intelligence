@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { Advisor } from '../cloudflare/advisor';
+import { Advisor, type DocumentToExplain } from '../cloudflare/advisor';
 import { BodyMapper } from '../cloudflare/body-mapper';
 import { ClairicExtractor, type ExtractionSource, type ExtractedField } from '../cloudflare/clairic';
 import { ClefClassifier } from '../cloudflare/clef';
@@ -8,12 +8,15 @@ import { PageReader, type PageContent } from '../cloudflare/reader';
 import { QuotaExhaustedError } from '../cloudflare/workers-ai.client';
 import { APP_CONFIG, type AppConfig } from '../config/config';
 import { DOC_TYPES, OTHER_TYPE, type DocTypes } from '../doc-types/doc-types';
-import { detectKind, renderPages, slicePdf, type Page } from '../pdf/pdf';
+import { detectKind, renderPages, slicePdf, textLayer, type Page } from '../pdf/pdf';
 import { tableProblems } from './checks';
 import { compareResults, type Comparison } from './compare';
 import { addKnownDates, type Insights } from './insights';
+import { FULL, type Needs } from './needs';
 import { patientFrom } from './patient';
 import { redactedText } from './redact';
+import { Slots } from './slots';
+import { forTask, pagesOf, workStarted } from '../usage/usage';
 import { flag, LOW_CONFIDENCE, segmentPages, unflag, type ClassifiedPage, type Segment } from './segment';
 
 // Stated limits of clairic and of clef-2 / clairic pricing.
@@ -24,7 +27,6 @@ const NEURONS_PER_M_TOKENS = 21_818;
 // Reading a page takes many seconds, so several are read at once.
 const PAGES_READ_AT_ONCE = 4;
 const LAB_REPORT = 'lab_report';
-const DOCUMENTS_EXPLAINED_AT_ONCE = 4;
 /** Too little text to say anything about. */
 const MIN_TEXT = 40;
 
@@ -34,6 +36,8 @@ export interface SegmentContent {
   tables: (PageContent['tables'][number] & { page: number })[];
   notes: { page: number; text: string }[];
 }
+
+export interface ReadPage { number: number; content: PageContent | null; text: string | null }
 
 export interface SegmentResult extends Segment {
   /** What kind of document this is, where its type is "other" or unsure, such as "Warranty card". */
@@ -58,7 +62,14 @@ export interface DocumentResult {
 @Injectable()
 export class DocumentPipeline {
   private readonly log = new Logger(DocumentPipeline.name);
-  private last: Promise<unknown> = Promise.resolve();
+  private readonly files: Slots;
+  /** Opening a PDF is the only step that is heavy on memory and processor, so one file does it at a time. */
+  private readonly opening = new Slots(1);
+  /**
+   * Cutting a document out of a PDF is quick, but holds the whole file for a moment. It has its own
+   * line: behind files still being opened, every file would wait for the slowest one.
+   */
+  private readonly cutting = new Slots(1);
 
   constructor(
     private readonly classifier: ClefClassifier,
@@ -69,27 +80,48 @@ export class DocumentPipeline {
     private readonly ranges: RangePicker,
     private readonly body: BodyMapper,
     private readonly advisor: Advisor,
-  ) {}
+  ) {
+    this.files = new Slots(config.FILES_AT_ONCE);
+  }
 
   /**
-   * One document at a time, in order of arrival: email attachments and direct
-   * requests share this container, and two large scans do not fit in its memory.
+   * A few files at once (FILES_AT_ONCE), in order of arrival: email attachments and
+   * direct requests share this container and its memory.
    * Pass a function to load the file only when its turn comes.
+   * `needs` leaves out steps that the caller has no use for.
    */
-  process(source: Buffer | (() => Promise<Buffer>)): Promise<DocumentResult> {
-    const result = this.last.then(async () => this.run(typeof source === 'function' ? await source() : source));
-    this.last = result.catch(() => undefined);
-    return result;
+  process(source: Buffer | (() => Promise<Buffer>), needs: Needs = FULL): Promise<DocumentResult> {
+    return this.files.run(async () => {
+      workStarted();
+      return this.run(typeof source === 'function' ? await source() : source, needs);
+    });
+  }
+
+  /**
+   * Only copies out the pages: no sorting, no fields, no insights. A page that
+   * failed has no content. `text` is what the PDF itself holds, if anything.
+   */
+  read(file: Buffer): Promise<{ pages: ReadPage[]; neurons: number }> {
+    return this.files.run(async () => {
+      workStarted();
+      const { rendered, text } = await this.opening.run(async () => ({
+        rendered: await renderPages(file, this.config.RENDER_SCALE, this.config.MAX_PAGES),
+        text: await textLayer(file),
+      }));
+      const all: SegmentResult = { type: OTHER_TYPE, pages: [1, rendered.length], confidence: 1, needsReview: false, reviewReasons: [] };
+      const { read, neurons } = await this.readPages(rendered.map((page) => ({ segment: all, page })), rendered.length);
+      return { pages: rendered.map(({ number }) => ({ number, content: read.get(number) ?? null, text: text[number - 1] ?? null })), neurons };
+    });
   }
 
   /** Field values are patient data: they are returned, never logged. */
-  private async run(file: Buffer): Promise<DocumentResult> {
-    const rendered = await renderPages(file, this.config.RENDER_SCALE, this.config.MAX_PAGES);
+  private async run(file: Buffer, needs: Needs): Promise<DocumentResult> {
+    const rendered = await this.opening.run(() => renderPages(file, this.config.RENDER_SCALE, this.config.MAX_PAGES));
 
-    // One page at a time keeps well inside rate limits and stops at once on quota.
+    // One page of a file at a time stops at once on quota.
     const pages: ClassifiedPage[] = [];
     for (const page of rendered) {
-      const c = await this.classifier.classifyPage(page.data, page.mime);
+      const c = await forTask('page type', [page.number], () => this.classifier.classifyPage(page.data, page.mime));
       pages.push({ number: page.number, ...c });
       this.log.log(`page ${page.number}/${rendered.length}: ${c.type} (${c.confidence.toFixed(2)})`);
     }
@@ -107,7 +139,7 @@ export class DocumentPipeline {
       try {
         const source = await this.sourceFor(file, rendered, segment);
         if (!source) continue;
-        const extraction = await this.extractor.extract(source, fields);
+        const extraction = await forTask('named fields', pagesOf(segment.pages), () => this.extractor.extract(source, fields));
         segment.fields = extraction.fields;
         extractTokens += extraction.inputTokens;
         extractPasses += extraction.passes;
@@ -122,11 +154,11 @@ export class DocumentPipeline {
       }
     }
 
-    const readNeurons = this.config.EXTRACT ? await this.readEverything(rendered, segments) : 0;
+    const readNeurons = this.config.EXTRACT ? await this.readEverything(rendered, segments, needs) : 0;
 
-    const compareNeurons = this.config.COMPARE ? await this.compare(segments) : 0;
+    const compareNeurons = this.config.COMPARE ? await this.compare(segments, needs) : 0;
 
-    const insightNeurons = this.config.INSIGHTS ? await this.explain(segments) : 0;
+    const insightNeurons = this.config.INSIGHTS ? await this.explain(segments, needs) : 0;
 
     const classifyTokens = pages.reduce((sum, p) => sum + p.inputTokens, 0);
     return {
@@ -145,35 +177,23 @@ export class DocumentPipeline {
     };
   }
 
-  /** Fills `content` for each document whose type allows it. Returns the neurons used. */
-  private async readEverything(rendered: Page[], segments: SegmentResult[]): Promise<number> {
-    const work = segments
-      .filter((s) => (this.types[s.type]?.extract ?? 'everything') === 'everything')
-      .flatMap((segment) => rendered.filter((p) => p.number >= segment.pages[0] && p.number <= segment.pages[1]).map((page) => ({ segment, page })));
-    const read = new Map<number, PageContent>();
-    let neurons = 0;
-    let next = 0;
-    let stop = false;
+  /** Whether this document gets an explanation or a review. */
+  private isExplained(segment: SegmentResult, { explain }: Needs): boolean {
+    const kind = this.types[segment.type]?.insights ?? 'document';
+    if (kind === 'none' || explain === 'none') return false;
+    return explain === 'all' || kind === 'resume' || segment.type === LAB_REPORT;
+  }
 
-    const worker = async () => {
-      while (!stop && next < work.length) {
-        const { segment, page } = work[next++]!;
-        try {
-          const result = await this.reader.read(page.data, page.mime);
-          read.set(page.number, result.content);
-          neurons += result.neurons;
-          this.log.log(`page ${page.number}/${rendered.length}: read`);
-        } catch (err) {
-          if (err instanceof QuotaExhaustedError) {
-            stop = true;
-            throw err;
-          }
-          flag(segment, `page ${page.number}: could not be read in full`);
-          this.log.error(`page ${page.number}: ${(err as Error).message}`);
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: PAGES_READ_AT_ONCE }, worker));
+  /**
+   * Fills `content` for each document whose type allows it. Returns the neurons used.
+   * A document that is to be explained is read in full even for a caller that needs
+   * only fields, because its explanation is written from what was read.
+   */
+  private async readEverything(rendered: Page[], segments: SegmentResult[], needs: Needs): Promise<number> {
+    const work = segments
+      .filter((s) => (this.types[s.type]?.extract ?? 'everything') === 'everything' && (needs.extract === 'everything' || (this.config.INSIGHTS && this.isExplained(s, needs))))
+      .flatMap((segment) => rendered.filter((p) => p.number >= segment.pages[0] && p.number <= segment.pages[1]).map((page) => ({ segment, page })));
+    const { read, neurons } = await this.readPages(work, rendered.length);
 
     for (const { segment, page } of work) {
       const content = read.get(page.number);
@@ -188,14 +208,43 @@ export class DocumentPipeline {
     return neurons;
   }
 
+  private async readPages(work: { segment: SegmentResult; page: Page }[], total: number): Promise<{ read: Map<number, PageContent>; neurons: number }> {
+    const read = new Map<number, PageContent>();
+    let neurons = 0;
+    let next = 0;
+    let stop = false;
+
+    const worker = async () => {
+      while (!stop && next < work.length) {
+        const { segment, page } = work[next++]!;
+        try {
+          const result = await forTask('read page', [page.number], () => this.reader.read(page.data, page.mime));
+          read.set(page.number, result.content);
+          neurons += result.neurons;
+          this.log.log(`page ${page.number}/${total}: read`);
+        } catch (err) {
+          if (err instanceof QuotaExhaustedError) {
+            stop = true;
+            throw err;
+          }
+          flag(segment, `page ${page.number}: could not be read in full`);
+          this.log.error(`page ${page.number}: ${(err as Error).message}`);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: PAGES_READ_AT_ONCE }, worker));
+    return { read, neurons };
+  }
+
   /** Fills `comparisons` for documents that print ranges. Returns the neurons used. */
-  private async compare(segments: SegmentResult[]): Promise<number> {
+  private async compare(segments: SegmentResult[], needs: Needs): Promise<number> {
     let neurons = 0;
     for (const segment of segments) {
       if (!segment.content) continue;
       const { comparisons, problems } = await compareResults(segment.content.tables, patientFrom(segment.content.details), async (questions, patient) => {
+        if (needs.explain === 'none') return []; // only ranges that code can read
         try {
-          const picked = await this.ranges.pick(questions, patient);
+          const picked = await forTask('pick ranges', pagesOf(segment.pages), () => this.ranges.pick(questions, patient));
           neurons += picked.neurons;
           return picked.limits;
         } catch (err) {
@@ -205,7 +254,7 @@ export class DocumentPipeline {
         }
       });
       if (comparisons.length > 0) segment.comparisons = comparisons;
-      if (comparisons.length > 0 && segment.type === LAB_REPORT) neurons += await this.placeOnBody(segment, comparisons);
+      if (comparisons.length > 0 && segment.type === LAB_REPORT && needs.explain !== 'none') neurons += await this.placeOnBody(segment, comparisons);
       for (const problem of problems) flag(segment, problem);
     }
     return neurons;
@@ -215,44 +264,59 @@ export class DocumentPipeline {
    * Fills `insights`, and `name` for documents of type "other". An extra: if it
    * fails, the rest of the result stands and nothing is flagged.
    */
-  private async explain(segments: SegmentResult[]): Promise<number> {
+  private async explain(segments: SegmentResult[], needs: Needs): Promise<number> {
     let neurons = 0;
     const today = new Date();
-    const one = async (segment: SegmentResult) => {
+    const resumes: { segment: SegmentResult; text: string }[] = [];
+    const documents: (DocumentToExplain & { segment: SegmentResult; known: boolean })[] = [];
+    for (const segment of segments) {
       const type = this.types[segment.type];
       const kind = type?.insights ?? 'document';
-      if (kind === 'none' || segment.comparisons?.some((c) => c.level)) return; // graded results are the summary
+      if (!this.isExplained(segment, needs) || segment.comparisons?.some((c) => c.level)) continue; // graded results are the summary
       const text = redactedText(segment, { hideTitle: kind === 'resume' });
-      if (text.length < MIN_TEXT) return;
+      if (text.length < MIN_TEXT) continue;
+      // An unsure type is not passed on as a fact, and the document gets a name of its own.
+      const known = segment.type !== OTHER_TYPE && segment.confidence >= this.config.MIN_CONFIDENCE;
+      if (kind === 'resume') resumes.push({ segment, text });
+      else documents.push({ segment, known, text, pages: segment.pages, type: known ? type!.description : null, ...(type?.focus ? { focus: type.focus } : {}) });
+    }
+
+    const attempt = async (of: SegmentResult[], work: () => Promise<void>) => {
       try {
-        if (kind === 'resume') {
-          const result = await this.advisor.resume(text, today);
-          segment.insights = result.insights;
-          neurons += result.neurons;
-          return;
-        }
-        // An unsure type is not passed on as a fact, and the document gets a name of its own.
-        const known = segment.type !== OTHER_TYPE && segment.confidence >= this.config.MIN_CONFIDENCE;
-        const result = await this.advisor.document(text, { type: known ? type!.description : null, today, ...(type?.focus ? { focus: type.focus } : {}) });
-        segment.insights = addKnownDates(result.insights, segment.fields ?? {}, this.config.MIN_CONFIDENCE);
-        if (!known && result.name) segment.name = result.name;
-        if (segment.type === OTHER_TYPE && segment.name) unflag(segment, LOW_CONFIDENCE); // its real type is now known
-        neurons += result.neurons;
+        await work();
       } catch (err) {
         if (err instanceof QuotaExhaustedError) throw err;
-        this.log.error(`pages ${segment.pages.join('-')}: no insights: ${(err as Error).message}`);
+        this.log.error(`pages ${of.map((s) => s.pages.join('-')).join(', ')}: no insights: ${(err as Error).message}`);
       }
     };
-    for (let i = 0; i < segments.length; i += DOCUMENTS_EXPLAINED_AT_ONCE) {
-      await Promise.all(segments.slice(i, i + DOCUMENTS_EXPLAINED_AT_ONCE).map(one));
-    }
+    await Promise.all([
+      ...resumes.map(({ segment, text }) => attempt([segment], async () => {
+        const result = await forTask('review resume', pagesOf(segment.pages), () => this.advisor.resume(text, today));
+        segment.insights = result.insights;
+        neurons += result.neurons;
+      })),
+      documents.length > 0 && attempt(documents.map((d) => d.segment), async () => {
+        const result = await this.advisor.documents(documents, today);
+        neurons += result.neurons;
+        documents.forEach(({ segment, known }, i) => {
+          const answer = result.answers[i];
+          if (!answer) {
+            this.log.error(`pages ${segment.pages.join('-')}: no insights: the model gave no usable answer`);
+            return;
+          }
+          segment.insights = addKnownDates(answer.insights, segment.fields ?? {}, this.config.MIN_CONFIDENCE);
+          if (!known && answer.name) segment.name = answer.name;
+          if (segment.type === OTHER_TYPE && segment.name) unflag(segment, LOW_CONFIDENCE); // its real type is now known
+        });
+      }),
+    ]);
     return neurons;
   }
 
   /** Only used to present results, so a failure leaves them unplaced and changes nothing else. */
   private async placeOnBody(segment: Segment, comparisons: Comparison[]): Promise<number> {
     try {
-      const { places, neurons } = await this.body.map(comparisons.map((c) => c.test));
+      const { places, neurons } = await forTask('place on body', pagesOf(segment.pages), () => this.body.map(comparisons.map((c) => c.test)));
       for (const c of comparisons) Object.assign(c, places.get(c.test) ?? { area: 'general', topic: 'other' });
       return neurons;
     } catch (err) {
@@ -270,7 +334,7 @@ export class DocumentPipeline {
 
     if (detectKind(file) === 'pdf') {
       try {
-        const slice = await slicePdf(file, first, end);
+        const slice = await this.cutting.run(() => slicePdf(file, first, end));
         if (slice.length <= MAX_FILE_BYTES) return { pdf: slice };
       } catch (err) {
         this.log.warn(`could not split PDF, sending page images: ${(err as Error).message}`);

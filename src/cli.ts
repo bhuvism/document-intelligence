@@ -6,6 +6,7 @@ import { PipelineModule } from './app.module';
 import { QuotaExhaustedError } from './cloudflare/workers-ai.client';
 import { DocumentPipeline } from './pipeline/document.pipeline';
 import { score, type ExpectedSegment } from './pipeline/scoring';
+import { UsageLog } from './usage/usage';
 import { ObjectStore } from './storage/object-store';
 
 const USAGE = `Usage:
@@ -30,25 +31,28 @@ async function main(): Promise<void> {
   const app = await NestFactory.createApplicationContext(PipelineModule, { abortOnError: false, logger: ['log', 'warn', 'error'] });
   const store = app.get(ObjectStore);
   const pipeline = app.get(DocumentPipeline);
+  const usageLog = app.get(UsageLog);
   await mkdir('results', { recursive: true });
 
   try {
     for (const [index, bundle] of bundles.entries()) {
       console.log(`\n=== ${bundle.path}`);
       try {
-        const result = await pipeline.process(await store.read(bundle.path));
+        const file = await store.read(bundle.path);
+        const { result, usage } = await usageLog.track({ app: 'cli', route: 'analyze', pageCount: (r) => r.pageCount }, () => pipeline.process(file));
         for (const s of result.segments) {
           const review = s.needsReview ? `  REVIEW: ${s.reviewReasons.join('; ')}` : '';
           console.log(`  pages ${s.pages.join('-')}  ${s.type}  ${s.confidence.toFixed(2)}${review}`);
         }
-        const u = result.usage;
-        console.log(`  ${result.pageCount} page(s), ~${u.estimatedNeurons} neurons, ${u.extractPasses} extraction pass(es)`);
+        console.log(`  ${result.pageCount} page(s) in ${usage.seconds} s, ~${Math.round(usage.neurons)} neurons (about $${usage.usd})`);
+        console.table(usage.models.map((m) => ({ ...m, model: m.model.split('/').pop(), tasks: m.tasks.join(', ') })));
+        console.table(usage.pages.flatMap((p) => p.models.map((m) => ({ page: p.page, ...m, model: m.model.split('/').pop(), shared: m.shared ? 'yes, estimate' : '' }))));
         if (bundle.expected) {
           const s = score(bundle.expected, result.segments);
           console.log(`  score: ${s.pagesCorrect}/${s.pagesTotal} pages, ${s.segmentsExact}/${s.segmentsTotal} exact segments`);
         }
         const out = join('results', `${index + 1}-${basename(bundle.path).replace(/[^\w.-]/g, '_')}.json`);
-        await writeFile(out, JSON.stringify({ path: bundle.path, ...result }, null, 2));
+        await writeFile(out, JSON.stringify({ path: bundle.path, ...result, usage }, null, 2));
         console.log(`  full result (contains patient data): ${out}`);
       } catch (err) {
         process.exitCode = 1;
