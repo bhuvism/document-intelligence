@@ -28,6 +28,10 @@ How to read this: the AI was **simulated**, with the response times of a real ru
 almost nothing. Limits, PDF work and memory were real, on Cloudflare. Each row is one run.
 ¹ From this row on, the files got no written explanation. With explanations, the limit is still 18 a minute.
 
+**Does it last?** At 20 files a minute for 55 minutes, all 1,103 files finished. The typical file took 28 s of
+work at the start and 27 s at the end, and none waited longer than a second. Memory peaked at about 570 MB of
+3 GB and went down again under full load, so nothing suggests a leak.
+
 **And when everything crashes?** At 20 files a minute, both containers were killed at the same moment, with
 10 files in progress. New containers started within seconds, the 10 files started again, and all 100 files
 of the test finished. The slowest took 82 s instead of about 31 s, and after about a minute and a half
@@ -133,7 +137,7 @@ Deploying, settings and limits: [docs/SETUP.md](docs/SETUP.md).
 
 ## Not proven yet
 
-- **Hours of steady load.** The test exists, but has not been run.
+- **More than an hour of steady load.** The longest test ran for 55 minutes.
 - **Real AI under heavy load.** Simulated AI cannot show how Workers AI itself behaves then.
 - **More than about 37 files a minute.** There the next model's limit is reached, and only Cloudflare can raise it.
 - **Accuracy at scale.** It was checked on small, mostly made-up sets.
