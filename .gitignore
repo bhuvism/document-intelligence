@@ -12,3 +12,6 @@ bundles.json
 .dev.vars*
 .wrangler/
 load-test/files/
+
+# written by scripts/pin-image.mjs
+*.pinned.jsonc

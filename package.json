@@ -18,6 +18,7 @@
     "bucket:remote": "wrangler r2 bucket create document-intelligence-jobs --env-file /dev/null && wrangler r2 bucket lifecycle add document-intelligence-jobs leftovers --expire-days 7 --force --env-file /dev/null",
     "loadtest:setup": "node load-test/setup.mjs",
     "loadtest": "node load-test/run.mjs",
+    "smoke": "node --env-file-if-exists=load-test/.env scripts/smoke.mjs",
     "usage": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/usage.mjs"
   },
   "dependencies": {

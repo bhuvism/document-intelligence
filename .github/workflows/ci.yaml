@@ -1,3 +1,6 @@
+# Every pull request: test, build the image, scan it.
+# Every change on main: the same, then the test copy, then - once somebody approves - the live service.
+# One image is built and tested, and exactly that one goes live. docs/DEPLOY.md explains the setup.
 name: ci
 
 on:
@@ -8,12 +11,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # A newer push to a pull request replaces the older run. On main every run finishes.
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -21,3 +32,80 @@ jobs:
       - run: npm test
       - run: npx tsc -p worker/tsconfig.json
       - run: npx tsc -p load-test/tsconfig.json
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # to store the image, only on main
+    outputs:
+      image: ${{ steps.store.outputs.image }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          provenance: false # a plain image, which every registry accepts
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Scan for known security holes that have a fix
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ env.IMAGE }}
+          only-fixed: true
+          severity-cutoff: high
+          fail-build: true
+          output-format: table
+      - name: Store
+        id: store
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+          stored=$(docker image inspect "$IMAGE" --format '{{join .RepoDigests "\n"}}' | grep '^ghcr.io/')
+          echo "image=$stored" >> "$GITHUB_OUTPUT"
+
+  staging:
+    if: github.event_name == 'push' && vars.DEPLOY_ENABLED == 'true'
+    needs: [test, image]
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy-cloudflare.yaml # zizmor: ignore[secrets-inherit,self-repository]
+    with:
+      environment: staging
+      config: wrangler.test.jsonc
+      image: ${{ needs.image.outputs.image }}
+      image-name: document-intelligence
+      database: USAGE_DB
+      # A busy Durable Object may keep its old code for five minutes; the smoke test must meet the new one.
+      durable-objects-update: immediate
+      check: npm run smoke
+    secrets: inherit # needed for the secrets of the environment; the repository itself has none
+
+  production:
+    needs: [image, staging]
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy-cloudflare.yaml # zizmor: ignore[secrets-inherit,self-repository]
+    with:
+      environment: production
+      config: wrangler.jsonc
+      image: ${{ needs.image.outputs.image }}
+      image-name: document-intelligence
+      digest: ${{ needs.staging.outputs.digest }}
+      database: USAGE_DB
+    secrets: inherit # needed for the secrets of the environment; the repository itself has none

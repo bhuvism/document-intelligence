@@ -137,6 +137,8 @@ Then:
     npm run secrets                              # then: uploads .env.production
     npm run logs
 
+After this first time, GitHub can do it: [DEPLOY.md](DEPLOY.md).
+
 Until the secrets exist, each cron run logs which ones are missing.
 `GET /health` shows `stopped`, `starting` or `ok`.
 Stop any local copy first: two consumers share the queue's messages.

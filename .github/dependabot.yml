@@ -1,0 +1,19 @@
+# Weekly updates, at least a week after a release: most malicious releases are found within days.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    # A new major version of Node is a decision, not an update.
+    ignore: [{ dependency-name: node, update-types: ["version-update:semver-major"] }]
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { minor-and-patch: { update-types: [minor, patch] } }

@@ -1,0 +1,135 @@
+# Deploys one finished image and its Worker to one Cloudflare environment. Knows nothing about this
+# project, so another one can use it too, together with scripts/pin-image.mjs.
+# The GitHub environment holds the secrets and decides who has to approve.
+name: deploy to Cloudflare
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment, such as staging or production
+        type: string
+        required: true
+      config:
+        description: The wrangler config (.jsonc) of this environment
+        type: string
+        required: true
+      image:
+        description: The tested image, with its sha256
+        type: string
+        required: true
+      image-name:
+        description: Its name in Cloudflare's registry
+        type: string
+        required: true
+      digest:
+        description: sha256 of the image if an earlier environment has already copied it to Cloudflare
+        type: string
+        default: ''
+      database:
+        description: D1 binding whose migrations are applied first
+        type: string
+        default: ''
+      durable-objects-update:
+        description: '"immediate", or "deferred 300s": busy objects may finish first'
+        type: string
+        default: deferred 300s
+      check:
+        description: A command that proves that the new version works
+        type: string
+        default: ''
+    outputs:
+      digest:
+        description: sha256 of the image in Cloudflare's registry
+        value: ${{ jobs.deploy.outputs.digest }}
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      packages: read
+    concurrency:
+      # Never two deploys to one environment at once, and never one that is cut off halfway.
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    env:
+      CONFIG: ${{ inputs.config }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - name: Is this still the newest version?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [ "$newest" != "$GITHUB_SHA" ]; then
+            echo "::error::$GITHUB_REF_NAME has moved on to $newest. Deploy that one, or an older version would replace a newer one."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Copy the tested image to Cloudflare
+        id: image
+        env:
+          IMAGE: ${{ inputs.image }}
+          NAME: ${{ inputs.image-name }}
+          DIGEST: ${{ inputs.digest }}
+          GITHUB_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$DIGEST" ]; then
+            echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+            docker pull "$IMAGE"
+            docker tag "$IMAGE" "$NAME:$GITHUB_SHA"
+            npx wrangler containers push "$NAME:$GITHUB_SHA"
+            DIGEST=$(docker image inspect "$NAME:$GITHUB_SHA" --format '{{join .RepoDigests "\n"}}' | grep "^registry.cloudflare.com/.*/$NAME@" | cut -d@ -f2)
+          fi
+          # Without the account ID: GitHub drops an output that contains a secret.
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          pinned=$(node scripts/pin-image.mjs "$CONFIG" "registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/$NAME@$DIGEST")
+          echo "PINNED=$pinned" >> "$GITHUB_ENV"
+      - name: Update the database
+        if: inputs.database != ''
+        env:
+          DATABASE: ${{ inputs.database }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 migrations apply "$DATABASE" --remote -c "$PINNED"
+      - name: Deploy
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          UPDATE: ${{ inputs.durable-objects-update }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler.ndjson
+        run: |
+          before=$(npx wrangler deployments status --json -c "$PINNED" | jq -r '.versions[0].version_id')
+          npx wrangler deploy -c "$PINNED" --tag "${GITHUB_SHA::12}" --message "GitHub run $GITHUB_RUN_ID" --durable-objects-code-update-mode "$UPDATE"
+          now=$(jq -r 'select(.type == "deploy") | .version_id' "$WRANGLER_OUTPUT_FILE_PATH")
+          {
+            echo "### $ENVIRONMENT"
+            echo "Now: \`$now\` (commit \`${GITHUB_SHA::12}\`)"
+            echo
+            echo "Before: \`$before\`. To go back, run the \"rollback\" workflow with this ID."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check that it works
+        if: inputs.check != ''
+        env:
+          CHECK: ${{ inputs.check }}
+          LOAD_TEST_URL: ${{ secrets.LOAD_TEST_URL }}
+          LOAD_TEST_KEY: ${{ secrets.LOAD_TEST_KEY }}
+        run: bash -c "$CHECK"

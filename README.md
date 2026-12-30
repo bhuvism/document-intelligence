@@ -133,7 +133,7 @@ This uses simulated AI, so the answers are made up. For real ones, put your Clou
 token with the **Workers AI** permission in `.env`, and leave out the three settings before
 `npm run try`. Pages are then sent to Cloudflare, so use only made-up or approved documents.
 
-Deploying, settings and limits: [docs/SETUP.md](docs/SETUP.md).
+Deploying, settings and limits: [docs/SETUP.md](docs/SETUP.md). The pipeline: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Not proven yet
 
