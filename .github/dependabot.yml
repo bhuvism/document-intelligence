@@ -16,4 +16,7 @@ updates:
     directory: /
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
-    groups: { minor-and-patch: { update-types: [minor, patch] } }
+    groups:
+      # These only work with each other in the same major version, so they always come in one pull request.
+      nestjs: { patterns: ["@nestjs/*"] }
+      minor-and-patch: { update-types: [minor, patch] }
