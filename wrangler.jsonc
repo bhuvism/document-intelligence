@@ -83,7 +83,7 @@
 		"MIN_CONFIDENCE": "0.75",
 		"NEW_DOCUMENT_THRESHOLD": "0.5",
 		"MAX_PAGES": "60",
-		"FILES_AT_ONCE": "20", // in each container
+		"FILES_AT_ONCE": "8", // in each container
 		// Containers that may run at once; each starts only when those before it are full. More than two
 		// help only for apps that need few explanations, or with a higher PAID_MODEL_CALLS: see "Scaling" in docs/SETUP.md.
 		"CONTAINERS": "2",
