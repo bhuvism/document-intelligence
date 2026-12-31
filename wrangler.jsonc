@@ -93,6 +93,6 @@
 		"MATCH_MODEL": "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
 		"CLAIM_MODEL": "@cf/zai-org/glm-5.3",
 		// Buckets other Workers may name in POST /analyze/object. The R2 key must be able to read them.
-		"ANALYZE_BUCKETS": "folio-uploads"
+		"ANALYZE_BUCKETS": "folio-uploads,email-attachments"
 	}
 }
