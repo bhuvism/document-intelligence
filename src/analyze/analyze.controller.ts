@@ -43,8 +43,8 @@ export class AnalyzeController {
 
   /**
    * `{ bucket, key }` of a file in R2, downloaded only when its turn comes. The
-   * bucket must be listed in ANALYZE_BUCKETS: the R2 key can also read email
-   * attachments, which callers of this endpoint have no business with.
+   * bucket must be listed in ANALYZE_BUCKETS, because the R2 key may be able to read
+   * others too. The list is the same for all callers.
    */
   @Post('object')
   @HttpCode(200)
